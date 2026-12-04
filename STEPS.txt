@@ -1,26 +1,7 @@
-# Lagoon: publish the fork on GitHub (gabbycat4/LagoonSNESRecomp)
-# Every line is a fish comment or a command, so a whole block can be pasted.
+# Lagoon round 15: save the GPU layers work in git. Paste the block whole into fish.
 
-# --- 1. Commit the new README section ---
 cd ~/Projects/LagoonSNESRecomp
-git add README.md STEPS.txt notes.txt
-git commit -m "README: what this eye-comfort fork adds, settings, credits"
-
-# --- 2. Upload: the work branch, and the same commits as your main ---
-# (main on GitHub is still the original port; this moves it forward to your version)
-cd ~/Projects/LagoonSNESRecomp
-git push -u origin smooth-motion
-git push origin smooth-motion:main
-git branch -f main smooth-motion
-# If a push asks for a login, use the same way as for your other recomps.
-# If "push origin smooth-motion:main" is REJECTED, stop and send Claude the message.
-
-# --- 3. On the GitHub page (in the browser) ---
-# github.com/gabbycat4/LagoonSNESRecomp -> the gear next to "About" ->
-#   Description: Lagoon (SNES) recompiled for PC: 240 Hz smooth motion, no slowdown, screen shake off. Needs your own ROM.
-#   Topics (optional): snes  recompilation  lagoon  240hz  pc-port
-#   Save changes.
-# Do NOT press "Sync fork" -> "Discard commits": that would throw your work away.
-
-# --- 4. Check: the repo page shows "This branch is 15 commits ahead of rages4calm/LagoonSNESRecomp:main"
-#        and the README starts with "gabbycat4's eye-comfort fork". Tell Claude "done". ---
+git --no-optional-locks add src/lagoon_scene_renderer.c src/lagoon_scene_renderer.h src/lagoon_smooth.c src/lagoon_smooth.h src/main.c patches/lagoon-framework.patch patches/gabbycat4-smooth.patch tools/smooth-tests/tlayers.c tools/smooth-tests/stub.c tools/smooth-tests/replay.c tools/smooth-tests/make_replay.py tools/smooth-tests/README.txt notes.txt STEPS.txt
+git --no-optional-locks commit -m "GPU layers: even motion at 240 (graphics card places backgrounds, HUD and sprite groups at 1/4 px)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_0149vY7U2RX6KAkWEkgsPzCM"
+git --no-optional-locks log --oneline -1

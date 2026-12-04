@@ -38,3 +38,11 @@ unsigned LagoonSceneRenderer_DrawThreads(void) { return 1; }
 unsigned long long LagoonSceneRenderer_BandPictures(void) { return 0; }
 
 void LagoonShake_Set(int on) { (void)on; }
+/* round 15: GPU layers are never built in these tests (no presenter linked) */
+int LagoonSceneRenderer_BuildLayers(const LagoonSceneMotion *p, unsigned w, int s, LagoonLayer *l, unsigned m, unsigned *n)
+{ (void)p; (void)w; (void)s; (void)l; (void)m; if (n) *n = 0; return 0; }
+const uint32_t *LagoonSceneRenderer_ColorTable(void) { return 0; }
+void LagoonSceneRenderer_ComposeLayers(const LagoonLayer *l, unsigned n, unsigned w, int s, uint32_t *o, size_t p)
+{ (void)l; (void)n; (void)w; (void)s; (void)o; (void)p; }
+unsigned long long LagoonSceneRenderer_LayerBuilds(void) { return 0; }
+unsigned long long LagoonSceneRenderer_LayerGroupRebuilds(void) { return 0; }

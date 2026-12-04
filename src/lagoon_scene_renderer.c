@@ -1048,6 +1048,8 @@ int LagoonSceneRenderer_Motion(LagoonSceneMotion *m){
   if(!m||s_mode!=2||!s->valid||s->incoming_mosaic||!s_view_serial||s_view_serial!=s->serial||
      s->count>LAGOON_SCENE_MOTION_OBJECTS)return 0;
   m->map_only=0;m->half_bg=0;memset(m->half_o,0,sizeof m->half_o);memset(m->half_obj,0,sizeof m->half_obj);
+  m->sub_bg_x=m->sub_bg_y=0;memset(m->sub_ox,0,sizeof m->sub_ox);memset(m->sub_oy,0,sizeof m->sub_oy);
+  memset(m->sub_objx,0,sizeof m->sub_objx);memset(m->sub_objy,0,sizeof m->sub_objy);
   m->generation=s->generation;m->serial=s->serial;m->frame=s->frame;m->room=s->room;m->parallax=s->parallax;
   m->wx=s->wx;m->wy=s->wy;m->native_x=(int)s->native_x;m->native_y=(int)s->native_y;
   m->bg2_x=(int)s->bg2_x;m->bg2_y=(int)s->bg2_y;
@@ -1295,6 +1297,222 @@ int LagoonSceneRenderer_RenderMotion2x(uint32_t *out,unsigned width,const Lagoon
   memcpy(s->policy.x,ox,sizeof ox);memcpy(s->oam,oam,sizeof oam);
   for(unsigned i=0;i<s->count;++i){s->objects[i].x=objx[i];s->objects[i].y=objy[i];}
   return 1;
+}
+
+/* ── gabbycat4 GPU layers (round 15) ──────────────────────────────────────
+ * Texel = {SNES colour | 0x8000 when drawn, depth}. Scene depth: the CPU
+ * renderer's depth (BG 7/8/11/12, HUD 1/15) << 12 | 0xfff; the finite-room
+ * blank 0xffff. Sprite: priority (2/6/10/14) << 12 | rank, rank = slot*8
+ * (+1.. for the port's scene objects of that slot), smaller rank first, so the
+ * sprites settle among themselves before facing the scene, as render_band_2x
+ * does with rank[]/prio[]. */
+enum { LAYER_GROUPS = 40, LAYER_POOL = 1 << 21 };
+static uint16_t s_l_bg[BGC_W*BGC_H*2],s_l_blank[BGC_W*BGC_H*2],s_l_hud[256*H*2];
+static uint16_t s_l_pool[LAYER_POOL*2];
+static unsigned s_l_bg_builds=~0u,s_l_bg_width;static int s_l_blank_any,s_l_blank_finite;
+static unsigned s_l_hud_serial;static uint64_t s_l_hud_generation;static int s_l_hud_valid,s_l_hud_any;
+static unsigned long long s_l_builds,s_l_group_builds,s_l_group_rebuilds;
+/* the sprite groups of the previous call: reused as they are while every
+ * group has the same members (same field, nobody joined or left a group) */
+static struct { uint64_t key;size_t at;int w,h,x0,y0,clip; } s_l_prev[LAYER_GROUPS];
+static unsigned s_l_prev_n;static int s_l_prev_valid;
+const uint32_t *LagoonSceneRenderer_ColorTable(void){init_tables();return s_rgb15;}
+unsigned long long LagoonSceneRenderer_LayerBuilds(void){return s_l_builds;}
+unsigned long long LagoonSceneRenderer_LayerGroupRebuilds(void){return s_l_group_rebuilds;}
+static int lsy(uint8_t y){return y>=240?(int)y-256:(int)y;}
+static uint64_t l_mix(uint64_t h,uint64_t v){h^=v+0x9e3779b97f4a7c15ull+(h<<6)+(h>>2);return h;}
+typedef struct LayerPiece { int x,y,w,h,dx,dy,clip,obj;unsigned index; } LayerPiece;
+
+int LagoonSceneRenderer_BuildLayers(const LagoonSceneMotion *pos,unsigned width,int scale,
+                                    LagoonLayer *layers,unsigned max,unsigned *count){
+  ScenePacket *s=&s_packets[s_complete];
+  if(count)*count=0;
+  if(!pos||!layers||!count||scale<1||scale>8||max<4||!s->valid||s->incoming_mosaic||s->parallax||
+     pos->map_only||s->serial!=pos->serial||s->count!=pos->count||width<256||width>512||width%2)return 0;
+  init_tables();
+  const int S=scale,left=(int)(width-256)/2;
+  /* Backgrounds: the per-field cache, decoded at the packet's own camera. */
+  if(!(s_bgc.valid&&s_bgc.serial==s->serial&&s_bgc.generation==s->generation&&s_bgc.width==width&&
+       s_bgc.ref_x==s->wx&&s_bgc.ref_y==s->wy&&s_bgc.bg2_x==(int)s->bg2_x&&s_bgc.bg2_y==(int)s->bg2_y)) {
+    int wx0=s_motion_wx0,wy0=s_motion_wy0,saved=s_motion_render;
+    s_motion_wx0=s->wx;s_motion_wy0=s->wy;s_motion_render=3;
+    bg_cache_build(s,width,(int)s->bg2_x,(int)s->bg2_y);
+    s_motion_render=saved;s_motion_wx0=wx0;s_motion_wy0=wy0;
+  }
+  int cx=pos->wx-s_bgc.ref_x,cy=pos->wy-s_bgc.ref_y;
+  if(cx<-BGC_M||cx>BGC_M||cy<-BGC_M||cy>BGC_M||pos->bg2_x!=(int)s->bg2_x||pos->bg2_y!=(int)s->bg2_y)return 0;
+  const unsigned bw=width+2*BGC_M+1;
+  if(s_l_bg_builds!=s_bgc_builds||s_l_bg_width!=width) {
+    s_l_blank_any=0;s_l_blank_finite=s->finite_clip!=0;
+    for(unsigned r=0;r<BGC_H;++r)for(unsigned j=0;j<bw;++j) {
+      size_t i=(size_t)r*BGC_W+j;
+      s_l_bg[2*i]=(uint16_t)(s_bgc.color[i]|0x8000);s_l_bg[2*i+1]=(uint16_t)((s_bgc.depth[i]<<12)|0xfff);
+      int wcol=s_bgc.ref_x+(int)j-BGC_M-left,wrow=s_bgc.ref_y+(int)r-BGC_M;
+      int out=s->finite_clip&&(wcol<0||wcol>=s->world_width||wrow<0||wrow>=s->world_height);
+      s_l_blank[2*i]=out?0x8000:0;s_l_blank[2*i+1]=out?0xffff:0;s_l_blank_any|=out;
+    }
+    s_l_bg_builds=s_bgc_builds;s_l_bg_width=width;
+  }
+  unsigned n=0;
+  const int bx=-S*(BGC_M+cx)-pos->sub_bg_x,by=-S*(BGC_M+cy)-pos->sub_bg_y;
+  LagoonLayer bg={s_l_bg,(int)bw,BGC_H,BGC_W,0,(unsigned long long)s_bgc_builds,LAGOON_LAYER_SCENE,bx,by,0,0,0,0};
+  layers[n++]=bg;
+  if(s_l_blank_any) {
+    /* outside the room, only beside the central 256 columns (render_band_2x
+     * blanks by background column, so the edge moves with the half offset) */
+    LagoonLayer b=bg;b.texels=s_l_blank;b.slot=1;
+    b.clip_x0=-S;b.clip_x1=S*left-pos->sub_bg_x;b.clip_y0=-S;b.clip_y1=S*(H+1);
+    if(b.clip_x1>b.clip_x0)layers[n++]=b;
+    b.clip_x0=S*(left+256)-pos->sub_bg_x;b.clip_x1=S*((int)width+1);
+    if(b.clip_x1>b.clip_x0)layers[n++]=b;
+  }
+  /* BG3, the HUD: fixed on the screen, decoded once per field. */
+  if(!s_l_hud_valid||s_l_hud_serial!=s->serial||s_l_hud_generation!=s->generation) {
+    s_l_hud_any=0;
+    for(unsigned y=0;y<H;++y){unsigned yy=y+1;for(unsigned hx=0;hx<256;++hx){
+      unsigned tile=s->vram[0x3c00+(yy/8)*32+hx/8];
+      unsigned c=graphics(s,tile,hx&7,yy&7,0x6000,2);
+      size_t i=(size_t)y*256+hx;
+      if(c){unsigned z=(tile&0x2000)?15:1;s_l_hud[2*i]=(uint16_t)(s->pal[((tile>>10)&7)*4+c]|0x8000);s_l_hud[2*i+1]=(uint16_t)((z<<12)|0xfff);s_l_hud_any=1;}
+      else s_l_hud[2*i]=s_l_hud[2*i+1]=0;
+    }}
+    s_l_hud_serial=s->serial;s_l_hud_generation=s->generation;s_l_hud_valid=1;
+  }
+  if(s_l_hud_any){LagoonLayer h={s_l_hud,256,H,256,2,((unsigned long long)s->generation<<32)^s->serial,LAGOON_LAYER_SCENE,S*left,0,0,0,0,0};layers[n++]=h;}
+  /* Sprite pieces and the port's scene objects, each with its move (units)
+   * away from where the packet has it. */
+  static LayerPiece pc[128+OBJECTS];unsigned np=0;
+  for(unsigned slot=0;slot<128;++slot) {
+    if(!s->policy.allow[slot])continue;
+    const uint8_t *o=(const uint8_t *)s->oam+slot*4;
+    unsigned high=(s->high[slot/4]>>((slot%4)*2))&3,sz=(high&2)?16:8;
+    LayerPiece *q=&pc[np++];
+    q->x=left+s->policy.x[slot];q->y=lsy(o[1]);q->w=q->h=(int)sz;q->obj=0;q->index=slot;
+    q->clip=s->policy.clip_left[slot]!=0;
+    q->dx=S*(pos->ox[slot]-s->policy.x[slot])+pos->sub_ox[slot];
+    q->dy=S*(lsy(pos->oy[slot])-lsy(o[1]))+pos->sub_oy[slot];
+  }
+  for(unsigned i=0;i<s->count;++i) {
+    const SceneObject *a=&s->objects[i];
+    LayerPiece *q=&pc[np++];
+    q->x=left+a->x;q->y=a->y;q->w=a->width;q->h=a->height;q->obj=1;q->index=i;q->clip=0;
+    q->dx=S*(pos->objx[i]-a->x)+pos->sub_objx[i];q->dy=S*(pos->objy[i]-a->y)+pos->sub_objy[i];
+  }
+  /* rank of each scene object among the objects of its slot (by order, then index) */
+  static uint8_t obj_rank[OBJECTS];
+  for(unsigned i=0;i<s->count;++i){unsigned k=0;const SceneObject *a=&s->objects[i];
+    for(unsigned j=0;j<s->count;++j){const SceneObject *b=&s->objects[j];
+      if(b->slot==a->slot&&(b->order<a->order||(b->order==a->order&&j<i)))++k;}
+    obj_rank[i]=(uint8_t)(k>6?6:k);}
+  /* Groups. Within one field the groups found at its first picture are
+   * kept, each placed at its own move, as long as every member still moves
+   * with its group (two groups that happen to move alike for a picture stay
+   * two layers: no rebuild, no upload). New field, or a group whose members
+   * move apart: group again by move and left clip. */
+  static int gdx[LAYER_GROUPS],gdy[LAYER_GROUPS],gclip[LAYER_GROUPS];static uint8_t member[128+OBJECTS];
+  static uint8_t s_l_member[128+OBJECTS];static unsigned s_l_np,s_l_serial;static uint64_t s_l_gen;static unsigned s_l_width;
+  unsigned ng=0;
+  int reuse=s_l_prev_valid&&s_l_np==np&&s_l_serial==s->serial&&s_l_gen==s->generation&&s_l_width==width;
+  if(reuse) {
+    static uint8_t have[LAYER_GROUPS];memset(have,0,sizeof have);ng=s_l_prev_n;
+    for(unsigned i=0;reuse&&i<np;++i){unsigned g=s_l_member[i];
+      if(g>=ng){reuse=0;break;}
+      if(!have[g]){have[g]=1;gdx[g]=pc[i].dx;gdy[g]=pc[i].dy;gclip[g]=pc[i].clip;}
+      else if(gdx[g]!=pc[i].dx||gdy[g]!=pc[i].dy)reuse=0;}
+  }
+  if(reuse) {
+    for(unsigned g=0;g<ng;++g) {
+      if(s_l_prev[g].w<=0)continue;
+      if(n>=max)return 0;
+      LagoonLayer L={s_l_pool+2*s_l_prev[g].at,s_l_prev[g].w,s_l_prev[g].h,s_l_prev[g].w,3+g,s_l_prev[g].key,LAGOON_LAYER_SPRITE,
+                     S*s_l_prev[g].x0+gdx[g],S*s_l_prev[g].y0+gdy[g],0,0,0,0};
+      if(s_l_prev[g].clip){L.clip_x0=S*left;L.clip_x1=S*((int)width+1);L.clip_y0=-S*256;L.clip_y1=S*(H+256);}
+      layers[n++]=L;
+    }
+    *count=n;++s_l_builds;
+    return 1;
+  }
+  ng=0;
+  for(unsigned i=0;i<np;++i){unsigned g=0;
+    while(g<ng&&!(gdx[g]==pc[i].dx&&gdy[g]==pc[i].dy&&gclip[g]==pc[i].clip))++g;
+    if(g==ng){if(ng==LAYER_GROUPS)return 0;gdx[g]=pc[i].dx;gdy[g]=pc[i].dy;gclip[g]=pc[i].clip;++ng;}
+    member[i]=(uint8_t)g;}
+  static uint64_t gkey[LAYER_GROUPS];
+  for(unsigned g=0;g<ng;++g)gkey[g]=l_mix(l_mix(l_mix(l_mix(s->serial,s->generation),width),(uint64_t)g),++s_l_group_builds);
+  for(unsigned i=0;i<np;++i)gkey[member[i]]=l_mix(gkey[member[i]],(uint64_t)pc[i].index*2+(unsigned)pc[i].obj);
+  ++s_l_group_rebuilds;
+  memcpy(s_l_member,member,np);s_l_np=np;s_l_serial=s->serial;s_l_gen=s->generation;s_l_width=width;
+  s_l_prev_valid=0;
+  size_t used=0;
+  for(unsigned g=0;g<ng;++g) {
+    int x0=INT_MAX,y0=INT_MAX,x1=INT_MIN,y1=INT_MIN;uint64_t key=gkey[g];
+    for(unsigned i=0;i<np;++i)if(member[i]==g){const LayerPiece *q=&pc[i];
+      if(q->x<x0)x0=q->x;if(q->y<y0)y0=q->y;if(q->x+q->w>x1)x1=q->x+q->w;if(q->y+q->h>y1)y1=q->y+q->h;}
+    int gw=x1-x0,gh=y1-y0;
+    s_l_prev[g].key=key;s_l_prev[g].clip=gclip[g];s_l_prev[g].w=0;
+    if(gw<=0||gh<=0)continue;
+    if(used+(size_t)gw*gh>LAYER_POOL||n>=max)return 0;
+    s_l_prev[g].at=used;s_l_prev[g].w=gw;s_l_prev[g].h=gh;s_l_prev[g].x0=x0;s_l_prev[g].y0=y0;
+    uint16_t *t=s_l_pool+2*used;memset(t,0,(size_t)gw*gh*4);
+    for(unsigned i=0;i<np;++i)if(member[i]==g){const LayerPiece *q=&pc[i];
+      if(!q->obj){
+        unsigned slot=q->index;const uint8_t *o=(const uint8_t *)s->oam+slot*4;
+        unsigned tile=o[2]|o[3]<<8,sz=(unsigned)q->w,base=(tile&0x100)?0x5000:0x4000,pal=128+((tile>>9)&7)*16;
+        uint16_t z=(uint16_t)(((2+4*((tile>>12)&3))<<12)|(slot*8));
+        for(unsigned dy=0;dy<sz;++dy){unsigned sy=(tile&0x8000)?sz-1-dy:dy;
+          uint16_t *row=t+2*((size_t)(q->y+(int)dy-y0)*gw+(size_t)(q->x-x0));
+          for(unsigned dx=0;dx<sz;++dx){unsigned sx=(tile&0x4000)?sz-1-dx:dx;
+            unsigned ch=(((((tile&255)>>4)+(sy>>3))<<4)|(((tile&15)+(sx>>3))&15));
+            unsigned c=(unsigned)(graphics_row(s,ch,sy&7,base,4)>>((sx&7)*8))&255;
+            if(!c)continue;uint16_t *v=row+2*dx;
+            if((v[0]&0x8000)&&(v[1]&0xfff)<=(z&0xfff))continue;
+            v[0]=(uint16_t)(s->pal[pal+c]|0x8000);v[1]=z;}}
+      } else {
+        const SceneObject *a=&s->objects[q->index];
+        uint16_t z=(uint16_t)(((2+4*a->priority)<<12)|(a->slot*8+1+obj_rank[q->index]));
+        for(int dy=0;dy<a->height;++dy){uint16_t *row=t+2*((size_t)(q->y+dy-y0)*gw+(size_t)(q->x-x0));
+          for(int dx=0;dx<a->width;++dx){uint16_t c=a->pixels[dy*a->width+dx];
+            if(!(c&0x8000))continue;uint16_t *v=row+2*dx;
+            if((v[0]&0x8000)&&(v[1]&0xfff)<=(z&0xfff))continue;
+            v[0]=(uint16_t)(c|0x8000);v[1]=z;}}
+      }}
+    LagoonLayer L={t,gw,gh,gw,3+g,key,LAGOON_LAYER_SPRITE,S*x0+gdx[g],S*y0+gdy[g],0,0,0,0};
+    if(gclip[g]){L.clip_x0=S*left;L.clip_x1=S*((int)width+1);L.clip_y0=-S*256;L.clip_y1=S*(H+256);}
+    layers[n++]=L;used+=(size_t)gw*gh;
+  }
+  s_l_prev_n=ng;s_l_prev_valid=1;
+  *count=n;++s_l_builds;
+  return 1;
+}
+
+/* The graphics card's rules (snesrecomp opengl.c LayersCompose) on the CPU. */
+static int layer_texel(const LagoonLayer *L,int X,int Y,int S,const uint16_t **v){
+  if(L->clip_x1>L->clip_x0&&(X<L->clip_x0||X>=L->clip_x1||Y<L->clip_y0||Y>=L->clip_y1))return 0;
+  int px=X-L->x,py=Y-L->y;if(px<0||py<0)return 0;
+  int tx=px/S,ty=py/S;if(tx>=L->width||ty>=L->height)return 0;
+  const uint16_t *t=(const uint16_t *)L->texels+2*((size_t)ty*L->stride+tx);
+  if(!(t[0]&0x8000))return 0;*v=t;return 1;
+}
+void LagoonSceneRenderer_ComposeLayers(const LagoonLayer *layers,unsigned count,unsigned width,
+                                       int scale,uint32_t *out,size_t pitch){
+  init_tables();
+  const int W2=(int)width*scale,H2=H*scale;
+  for(int Y=0;Y<H2;++Y)for(int X=0;X<W2;++X){
+    const uint16_t *v;int have=0;uint16_t sc=0,sz=0;
+    for(unsigned i=0;i<count;++i)if(layers[i].kind==LAGOON_LAYER_SPRITE&&layer_texel(&layers[i],X,Y,scale,&v))
+      if(!have||(v[1]&0xfff)<(sz&0xfff)){have=1;sc=v[0];sz=v[1];}
+    int depth=-1;uint32_t px=0;
+    for(unsigned i=0;i<count;++i)if(layers[i].kind==LAGOON_LAYER_SCENE&&layer_texel(&layers[i],X,Y,scale,&v))
+      if((int)v[1]>depth){depth=v[1];px=s_rgb15[v[0]&0x7fff];}
+    if(have){int z=(sz&0xf000)|0xffe;if(z>depth){depth=z;px=s_rgb15[sc&0x7fff];}}
+    for(unsigned i=0;i<count;++i)if(layers[i].kind==LAGOON_LAYER_OVERLAY){
+      const LagoonLayer *L=&layers[i];
+      if(L->clip_x1>L->clip_x0&&(X<L->clip_x0||X>=L->clip_x1||Y<L->clip_y0||Y>=L->clip_y1))continue;
+      int qx=X-L->x,qy=Y-L->y;if(qx<0||qy<0||qx/scale>=L->width||qy/scale>=L->height)continue;
+      uint32_t c=((const uint32_t *)L->texels)[(size_t)(qy/scale)*L->stride+qx/scale];
+      if((c>>24)>=128)px=c&0xffffff;}
+    out[(size_t)Y*pitch+X]=px;
+  }
 }
 
 static int view_origin(int camera,int map,int extent,int native){

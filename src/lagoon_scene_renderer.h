@@ -94,6 +94,10 @@ typedef struct LagoonSceneMotion {
   /* Half-pixel offsets for RenderMotion2x: bit0 = +0.5 px in x, bit1 = +0.5
    * px in y. half_bg moves the backgrounds; half_o / half_obj the sprites. */
   uint8_t half_bg, half_o[128], half_obj[LAGOON_SCENE_MOTION_OBJECTS];
+  /* gabbycat4 GPU layers: the same offsets for any scale (0..scale-1 units
+   * of 1/scale px, added to the whole-pixel positions above). */
+  uint8_t sub_bg_x, sub_bg_y, sub_ox[128], sub_oy[128];
+  uint8_t sub_objx[LAGOON_SCENE_MOTION_OBJECTS], sub_objy[LAGOON_SCENE_MOTION_OBJECTS];
 } LagoonSceneMotion;
 /* 1 when the latest completed packet was verified and presented this field. */
 int LagoonSceneRenderer_Motion(LagoonSceneMotion *out);
@@ -112,4 +116,36 @@ void LagoonSceneRenderer_SetMotionCache(int on);
 void LagoonSceneRenderer_SetDrawThreads(unsigned threads);
 unsigned LagoonSceneRenderer_DrawThreads(void);
 unsigned long long LagoonSceneRenderer_BandPictures(void);
+
+/* gabbycat4 GPU layers (round 15). The picture of pos as a few native-size
+ * layers that the graphics card places at 1/scale-pixel positions and
+ * composes by depth (snesrecomp opengl.h, SnesGpuLayer; same field layout).
+ * Built from the latest completed packet: the backgrounds once per field
+ * (the half-pixel background cache), the HUD once per field, and the sprites
+ * grouped by how far they moved from the packet (each group's texture is the
+ * packet's own pieces, so it is uploaded once a field, not once a picture).
+ * Returns 0 where only the CPU drawing is exact (parallax, mosaic, a camera
+ * outside the cache margin, too many groups): draw that picture the old way. */
+enum { LAGOON_LAYER_SCENE = 0, LAGOON_LAYER_SPRITE = 1, LAGOON_LAYER_OVERLAY = 2,
+       LAGOON_LAYERS_MAX = 48, LAGOON_LAYER_FIRST_FREE_SLOT = 60 };
+typedef struct LagoonLayer {
+  const void *texels;
+  int width, height, stride;
+  unsigned slot;
+  unsigned long long version;
+  int kind;
+  int x, y;
+  int clip_x0, clip_y0, clip_x1, clip_y1;
+} LagoonLayer;
+int LagoonSceneRenderer_BuildLayers(const LagoonSceneMotion *pos, unsigned width, int scale,
+                                    LagoonLayer *layers, unsigned max, unsigned *count);
+/* 32768 colours (0x00RRGGBB) for the layers' SNES colours. */
+const uint32_t *LagoonSceneRenderer_ColorTable(void);
+/* What the graphics card makes of these layers, on the CPU (tests and the
+ * self-check): width*scale x 224*scale pixels, 0x00RRGGBB, pitch in pixels. */
+void LagoonSceneRenderer_ComposeLayers(const LagoonLayer *layers, unsigned count, unsigned width,
+                                       int scale, uint32_t *out, size_t pitch);
+unsigned long long LagoonSceneRenderer_LayerBuilds(void);
+/* times the sprite groups were formed again (new field, or members moved apart) */
+unsigned long long LagoonSceneRenderer_LayerGroupRebuilds(void);
 #endif

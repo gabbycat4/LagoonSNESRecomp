@@ -2,7 +2,7 @@
 """Turn a play session's build-port/motion.log + oam.log (LAGOON_MOTION_LOG / LAGOON_OAM_LOG)
 into replay input for tools/smooth-tests/replay.c.  Usage (from the project folder):
   python3 tools/smooth-tests/make_replay.py build-port /tmp/replay.txt
-  gcc -O2 -std=gnu11 -w -I src tools/smooth-tests/replay.c src/lagoon_smooth.c -lm -o /tmp/replay
+  gcc -O2 -std=gnu11 -w -I src -I snesrecomp/runner/src/desktop -I snesrecomp/runner/src tools/smooth-tests/replay.c src/lagoon_smooth.c -lm -o /tmp/replay
   /tmp/replay /tmp/replay.txt | tail -8
 The replay feeds every recorded field through lagoon_smooth.c at 180 pictures/s with half
 pixels and reports, per room: camera movement per picture, characters whose pieces split

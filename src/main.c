@@ -586,6 +586,11 @@ static int LagoonHost_DrawInbetween(uint8_t *dst,size_t pitch,const uint8_t *fie
         int w1=width/2,h1=height/2;
         for(size_t i=0;i<(size_t)w1*h1;i++)lagoon_overlay_layer[i]=LAGOON_OVERLAY_KEY;
         LagoonHost_DrawOverlays1x((uint8_t*)lagoon_overlay_layer,(size_t)w1*4,field,w1,h1,sx,sy,1);
+        if(LagoonSmooth_LayersPending()){
+            /* gabbycat4 round 15: GPU layers; the overlay goes on top as a layer */
+            LagoonSmooth_SubmitLayers(lagoon_overlay_layer,(unsigned)w1,(unsigned)h1,LAGOON_OVERLAY_KEY);
+            return 1;
+        }
         LagoonHost_Double(dst,pitch,lagoon_overlay_layer,(size_t)w1,w1,h1,1);
         return 1;
     }

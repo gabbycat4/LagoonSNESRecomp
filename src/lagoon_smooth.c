@@ -37,6 +37,17 @@
 
 #include "lagoon_scene_renderer.h"
 #include "lagoon_shake.h"
+#include "opengl.h"   /* snesrecomp: SnesGpuLayer, gabbycat4 GPU layers */
+#if defined(__GNUC__)
+/* Weak: a build without the OpenGL presenter still links (no layers then). */
+extern int snesrecomp_gpu_layers_scale(int native_w, int native_h) __attribute__((weak));
+extern void snesrecomp_gpu_layers_off(void) __attribute__((weak));
+extern void snesrecomp_gpu_layers_submit(const SnesGpuLayerFrame *frame) __attribute__((weak));
+extern void snesrecomp_gpu_layers_stats(unsigned long long *, unsigned long long *, unsigned long long *) __attribute__((weak));
+#define LAYERS_LINKED (snesrecomp_gpu_layers_scale != 0)
+#else
+#define LAYERS_LINKED 1
+#endif
 /* Engine (runner/src/beam_frame_driver.h, gabbycat4 patch): optional faster CPU. */
 void snes_beam_frame_driver_set_cpu_speed(unsigned percent);
 unsigned snes_beam_frame_driver_cpu_speed(void);
@@ -122,6 +133,15 @@ static int16_t s_obj_owner[LAGOON_SCENE_MOTION_OBJECTS];
 static uint32_t s_buf[kMaxWidth * kHeight];
 static FILE *s_log;
 static unsigned long long s_steps, s_checks_ok, s_checks_failed, s_drawn, s_renders, s_owned, s_free;
+/* gabbycat4 round 15: GPU layers ([Lagoon] GpuLayers, LAGOON_GPU_LAYERS). */
+static int s_gpu_layers = 1;
+static int s_layers_ok;                 /* self-check verdict for this scene */
+static LagoonLayer s_layers[LAGOON_LAYERS_MAX];
+static unsigned s_nlayers, s_layer_scale;
+static int s_layers_pending;            /* built for the picture being drawn */
+static unsigned long long s_layer_pictures, s_layer_checks_ok, s_layer_checks_failed, s_layer_refused;
+static uint32_t s_overlay_argb[512 * kHeight];
+static unsigned long long s_overlay_version;
 
 static unsigned valid_pps(long v) {
   return v == 120 || v == 180 || v == 240 ? (unsigned)v : 60;
@@ -149,6 +169,7 @@ static void read_ini(const char *path) {
     if (!strcmp(name, "CpuSpeed")) s_cpu_speed = valid_speed(strtol(value, NULL, 10));
     if (!strcmp(name, "ScreenShake")) s_screen_shake = strtol(value, NULL, 10) != 0;
     if (!strcmp(name, "DrawThreads")) s_draw_threads = valid_threads(strtol(value, NULL, 10));
+    if (!strcmp(name, "GpuLayers")) s_gpu_layers = strtol(value, NULL, 10) != 0;
   }
   fclose(f);
 }
@@ -166,6 +187,12 @@ static void report(void) {
           "steps=%llu checks_ok=%llu checks_failed=%llu "
           "inbetween_pictures=%llu renders=%llu pieces_with_character=%llu pieces_alone=%llu\n",
           s_pps, s_second_core, s_half_pixels, s_smooth_camera, s_steps, s_checks_ok, s_checks_failed, s_drawn, s_renders, s_owned, s_free);
+  unsigned long long gp = 0, gu = 0, gb = 0;
+  if (LAYERS_LINKED) snesrecomp_gpu_layers_stats(&gp, &gu, &gb);
+  fprintf(stderr, "[lagoon-gpu-layers] gpu_layers=%d pictures=%llu refused=%llu checks_ok=%llu checks_failed=%llu "
+          "presenter_pictures=%llu uploads=%llu upload_mb=%.1f layer_builds=%llu group_rebuilds=%llu\n",
+          s_gpu_layers, s_layer_pictures, s_layer_refused, s_layer_checks_ok, s_layer_checks_failed,
+          gp, gu, gb / 1048576.0, LagoonSceneRenderer_LayerBuilds(), LagoonSceneRenderer_LayerGroupRebuilds());
   if (s_log) fclose(s_log);
 }
 
@@ -177,6 +204,7 @@ void LagoonSmooth_AfterConfig(const char *config_path) {
   s_cpu_speed = 100;
   s_draw_threads = 3;
   s_screen_shake = 1;
+  s_gpu_layers = 1;
   read_ini(config_path);
   read_ini("config.local.ini");
   const char *env = getenv("LAGOON_PICTURES");
@@ -195,6 +223,8 @@ void LagoonSmooth_AfterConfig(const char *config_path) {
   const char *threads = getenv("LAGOON_DRAW_THREADS");
   if (threads && *threads) s_draw_threads = valid_threads(strtol(threads, NULL, 10));
   LagoonSceneRenderer_SetDrawThreads(s_draw_threads);
+  const char *layers = getenv("LAGOON_GPU_LAYERS");
+  if (layers && *layers) s_gpu_layers = strtol(layers, NULL, 10) != 0;
   const char *half = getenv("LAGOON_HALF_PIXELS");
   if (half && *half) s_half_pixels = strtol(half, NULL, 10) != 0;
   if (!once) {
@@ -203,8 +233,8 @@ void LagoonSmooth_AfterConfig(const char *config_path) {
     if (path && *path) {
       s_log = fopen(path, "w");
       if (s_log) {
-        fprintf(s_log, "# settings pictures_per_second=%u second_core=%d half_pixels=%d smooth_camera=%d cpu_speed=%u draw_threads=%u screen_shake=%d\n",
-                s_pps, s_second_core, s_half_pixels, s_smooth_camera, s_cpu_speed, s_draw_threads, s_screen_shake);
+        fprintf(s_log, "# settings pictures_per_second=%u second_core=%d half_pixels=%d smooth_camera=%d cpu_speed=%u draw_threads=%u screen_shake=%d gpu_layers=%d\n",
+                s_pps, s_second_core, s_half_pixels, s_smooth_camera, s_cpu_speed, s_draw_threads, s_screen_shake, s_gpu_layers);
         fprintf(s_log, "# frame alpha t drawn reason (one line per presented picture)\n");
       }
     }
@@ -219,6 +249,7 @@ void LagoonSmooth_Reset(void) {
   s_camq_n = 0;
   s_base_ok = 0;
   s_rendered2_valid = 0;
+  s_layers_ok = 0; s_layers_pending = 0;
   s_period = 2;
   memset(s_period_hist, 0, sizeof s_period_hist);
   memset(s_ring, 0, sizeof s_ring);
@@ -230,6 +261,40 @@ void LagoonSmooth_Reset(void) {
 
 unsigned LagoonSmooth_PicturesPerSecond(void) { return s_pps; }
 int LagoonSmooth_SecondCore(void) { return s_pps > 60 && s_second_core; }
+int LagoonSmooth_LayersPending(void) { return s_layers_pending; }
+
+void LagoonSmooth_SubmitLayers(const uint32_t *overlay, unsigned w, unsigned h, uint32_t key) {
+  if (!s_layers_pending) return;
+  s_layers_pending = 0;
+  static SnesGpuLayer gl[LAGOON_LAYERS_MAX];
+  static SnesGpuLayerFrame frame;
+  unsigned n = 0;
+  for (unsigned i = 0; i < s_nlayers && n < LAGOON_LAYERS_MAX; ++i) {
+    const LagoonLayer *L = &s_layers[i];
+    SnesGpuLayer g = {L->texels, L->width, L->height, L->stride, L->slot, L->version, L->kind,
+                      L->x, L->y, L->clip_x0, L->clip_y0, L->clip_x1, L->clip_y1};
+    gl[n++] = g;
+  }
+  /* Boss HUD, cameo, toast: the keyed 1x overlay layer, on top. */
+  if (overlay && w <= 512 && h <= kHeight && n < LAGOON_LAYERS_MAX) {
+    int any = 0;
+    for (size_t i = 0; i < (size_t)w * h; ++i) {
+      uint32_t c = overlay[i];
+      s_overlay_argb[i] = c == key ? 0 : (c | 0xff000000u);
+      any |= c != key;
+    }
+    if (any) {
+      SnesGpuLayer g = {s_overlay_argb, (int)w, (int)h, (int)w, LAGOON_LAYER_FIRST_FREE_SLOT, ++s_overlay_version,
+                        kSnesGpuLayerOverlay, 0, 0, 0, 0, 0, 0};
+      gl[n++] = g;
+    }
+  }
+  frame.native_w = (int)s_base_width; frame.native_h = kHeight; frame.scale = (int)s_layer_scale;
+  frame.lut = LagoonSceneRenderer_ColorTable(); frame.lut_version = 1;
+  frame.count = n; frame.layers = gl;
+  if (LAYERS_LINKED) snesrecomp_gpu_layers_submit(&frame);
+}
+
 int LagoonSmooth_HalfPixels(int source_w, int source_h) {
   return s_pps > 60 && s_second_core && s_half_pixels && source_h == kHeight &&
          source_w >= 256 && source_w * 2 <= 1024;
@@ -593,6 +658,7 @@ static int positions_at_scaled(double t, LagoonSceneMotion *out, int scale) {
   int ucx = (int)lround(scale * now.cx), ucy = (int)lround(scale * now.cy);
   int cx = floordiv(ucx, scale), cy = floordiv(ucy, scale);
   out->half_bg = (uint8_t)((ucx - scale * cx) | ((ucy - scale * cy) << 1));
+  out->sub_bg_x = (uint8_t)(ucx - scale * cx); out->sub_bg_y = (uint8_t)(ucy - scale * cy);
   /* The whole packet (background AND sprites, both placed by the game with
    * its scroll) moves to the interpolated camera. The scroll can trail the
    * camera word by a field; moving both together keeps them in agreement. */
@@ -611,7 +677,7 @@ static int positions_at_scaled(double t, LagoonSceneMotion *out, int scale) {
   /* Screen position of a piece = its offset from its character in the
    * to-frame + where that character is now relative to the camera now. */
   for (unsigned i = 0; i < 128; ++i) {
-    out->half_o[i] = 0;
+    out->half_o[i] = 0; out->sub_ox[i] = out->sub_oy[i] = 0;
     if (!s_pkt.visible[i]) continue;
     int k = s_owner[i], mx, my;   /* motion in units */
     if (k == kOwnerScreen) continue;  /* HUD: exactly where the game put it */
@@ -633,6 +699,7 @@ static int positions_at_scaled(double t, LagoonSceneMotion *out, int scale) {
     out->ox[i] = (int16_t)px;
     out->oy[i] = (uint8_t)(py & 255);
     out->half_o[i] = (uint8_t)((ux - scale * px) | ((uy - scale * py) << 1));
+    out->sub_ox[i] = (uint8_t)(ux - scale * px); out->sub_oy[i] = (uint8_t)(uy - scale * py);
   }
   for (unsigned i = 0; i < s_pkt.count; ++i) {
     /* The wide view's extra characters, doors and props (drawn by the port's
@@ -649,6 +716,7 @@ static int positions_at_scaled(double t, LagoonSceneMotion *out, int scale) {
     int px = floordiv(ux, scale), py = floordiv(uy, scale);
     out->objx[i] = px; out->objy[i] = py;
     out->half_obj[i] = (uint8_t)((ux - scale * px) | ((uy - scale * py) << 1));
+    out->sub_objx[i] = (uint8_t)(ux - scale * px); out->sub_objy[i] = (uint8_t)(uy - scale * py);
   }
   return 1;
 }
@@ -734,6 +802,24 @@ static int check2x(const uint8_t *dst, size_t pitch, unsigned width) {
   return 1;
 }
 
+/* Self-check of the GPU layers: built at the packet's own positions, at one
+ * unit per pixel, and composed by the graphics card's rules on the CPU, they
+ * must equal the verified picture in dst. */
+static int check_layers(const uint8_t *dst, size_t pitch, unsigned width) {
+  unsigned n = 0;
+  if (width > 512 || !LagoonSceneRenderer_BuildLayers(&s_pkt, width, 1, s_layers, LAGOON_LAYERS_MAX, &n)) return 0;
+  LagoonSceneRenderer_ComposeLayers(s_layers, n, width, 1, s_buf, width);
+  for (unsigned y = 0; y < kHeight; ++y) {
+    const uint32_t *a = (const uint32_t *)(dst + (size_t)y * pitch), *b = s_buf + (size_t)y * width;
+    for (unsigned x = 0; x < width; ++x)
+      if ((a[x] ^ b[x]) & 0xffffff) {
+        if (s_log) fprintf(s_log, "%u layers-diff room=%x at x=%u y=%u\n", s_pkt.frame, s_pkt.room, x, y);
+        return 0;
+      }
+  }
+  return 1;
+}
+
 static void log_line(unsigned frame, double alpha, double t, int drawn, const char *why) {
   if (s_log) fprintf(s_log, "%u %.3f %.3f %d %s\n", frame, alpha, t, drawn, why);
 }
@@ -813,7 +899,11 @@ static void new_packet(const uint8_t *dst, size_t pitch, unsigned width) {
     if (s_checked > 0 && LagoonSmooth_HalfPixels((int)width, kHeight)) {
       s_half_ok = check2x(dst, pitch, width);
       if (!s_half_ok) ++s_checks_failed;
-    }
+      if (s_gpu_layers && LAYERS_LINKED) {
+        s_layers_ok = s_half_ok && check_layers(dst, pitch, width);
+        if (s_layers_ok) ++s_layer_checks_ok; else ++s_layer_checks_failed;
+      }
+    } else s_layers_ok = 0;
   }
   /* Measurement for the wide view's own objects (NPCs, enemies, doors drawn by
    * the port): their positions per field, compared offline with motion.log. */
@@ -907,6 +997,25 @@ int LagoonSmooth_DrawInbetween(uint8_t *dst, size_t pitch, unsigned width, unsig
     log_line(s_pkt.frame, alpha, t, 1, "inbetween-doubled");
     return 1;
   }
+  s_layers_pending = 0;
+  if (doubled && s_gpu_layers && LAYERS_LINKED) {
+    /* Round 15: GPU layers -- the graphics card places backgrounds, HUD and
+     * each moving group of sprites at 1/scale px (scale = the screen's own
+     * whole multiple of the SNES pixel, e.g. 4 at 1080 lines), so the motion
+     * is spread evenly over every picture. */
+    int scale = s_layers_ok ? snesrecomp_gpu_layers_scale((int)s_base_width, kHeight) : 0;
+    if (scale >= 2) {
+      if (!positions_at_scaled(t, &s_pos, scale)) { log_line(s_pkt.frame, alpha, t, 0, "jump"); return 0; }
+      if (LagoonSceneRenderer_BuildLayers(&s_pos, s_base_width, scale, s_layers, LAGOON_LAYERS_MAX - 1, &s_nlayers)) {
+        s_layers_pending = 1; s_layer_scale = (unsigned)scale;
+        ++s_drawn; ++s_layer_pictures;
+        *shift_x = s_pos.wx - s_pkt.wx; *shift_y = s_pos.wy - s_pkt.wy;
+        log_line(s_pkt.frame, alpha, t, 1, "inbetween-gpu-layers");
+        return 1;
+      }
+      ++s_layer_refused;
+    }
+  } else if (LAYERS_LINKED && !s_gpu_layers) snesrecomp_gpu_layers_off();
   if (doubled) {
     /* Half-pixel picture: every 3 px step is six 0.5 px moves at 180. */
     if (!positions_at_scaled(t, &s_pos, 2)) { log_line(s_pkt.frame, alpha, t, 0, "jump"); return 0; }

@@ -733,3 +733,72 @@ settings.txt shows ScreenShake = 0 saved and the shake turned OFF live; Pictures
 Session: 240, screen_shake=0, quake offsets 1 field of 1003 (table zeroed). Room $40: Samson pieces
 92,241 his / 408 nobody; reversals Samson 22 of 90,312, nobody 109 of 6,186, Nasir 648 of 66,020.
 Open (minor, invisible to the user): 3,285 Nasir-palette pieces owned by another slot (~5%).
+
+Round 15 (Dec 4): GPU LAYERS (plan: ~/Projects/Lagoon_plasma_soften_plan.txt, Dec 4 update).
+Why: on the LED (XG270, 240 Hz) walking looked blurred, much better at 180. Cause = rhythm: the
+camera's 3 px per step at 240 with half pixels is 1,1,1,0 (still one picture in four); at 180 it
+is 1,1,1,1. FF1 Origins never had it (1 px per step, 4x, every picture moves). Baseline logs
+smooth_240.log / smooth_180.log: drops rare (98.5% / 99.4% of fields complete), full speed.
+What changed:
+- Engine (snesrecomp desktop/opengl.c/.h; in BOTH patches/lagoon-framework.patch (BASE -> tree,
+  reverse-check OK, apply_framework_patch.py "already applied") and gabbycat4-smooth.patch):
+  snesrecomp_gpu_layers_scale/off/submit/stats. The port hands native-size layers; the presenter
+  composes them into an FBO of native*scale (scale = floor of the on-screen scale, max 8: 4 at
+  1080 lines fullscreen, 3 in the 960x720 window), then presents that texture like any picture.
+  Pass 1: sprite layers among themselves (RG16UI target, depth = rank, smaller wins); pass 2:
+  scene layers by depth (larger wins), the resolved sprites at prio<<12|0xffe, overlays on top.
+  Texels {SNES colour|0x8000, depth}; colours through a 32768-entry LUT texture. Textures are
+  cached per slot + version: uploads once per field, not per picture. While layers are in use,
+  every picture of that native size (or 2x) is placed from the native size, so layer pictures
+  and ordinary ones (hold, fallback) land on the same screen pixels. SNESRECOMP_GPU_LAYERS=0 off.
+- lagoon_scene_renderer.c: LagoonSceneRenderer_BuildLayers (BG from the per-field background
+  cache s_bgc; finite-room blank as a second texture clipped beside the central 256 columns;
+  BG3 HUD screen-fixed; sprite pieces + scene objects grouped by their move from the packet,
+  each group's texture = the packet's own pieces, reused while the groups keep their members)
+  and LagoonSceneRenderer_ComposeLayers (the shader's rules on the CPU, for tests + self-check).
+  Refuses parallax rooms, mosaic, camera outside the cache margin, > 40 groups -> CPU 2x path.
+- LagoonSceneMotion: sub_* offsets for any scale (positions_at_scaled fills them).
+- lagoon_smooth.c: DrawInbetween tries layers first on doubled pictures (scale from the engine,
+  positions at that scale), log reason "inbetween-gpu-layers"; self-check check_layers (layers
+  at the packet's own positions, scale 1, composed on the CPU == the verified picture) runs with
+  check2x (new scene + once a second); failing -> CPU path for that scene. [Lagoon] GpuLayers
+  (default 1), env LAGOON_GPU_LAYERS. Exit report: [lagoon-gpu-layers] ... line.
+- main.c: the keyed 1x overlay (boss HUD, cameo, toast) becomes the top OVERLAY layer.
+  (The engine's own OSD (volume bar etc.) is not drawn on layer pictures.)
+Tests: tools/smooth-tests/tlayers.c PASS (102 random scenes, layers == RenderMotion2x pixel
+for pixel at scale 2, == 2x doubled at scale 4; parallax refused; reuse 0.003 ms/picture,
+first build of a field ~1.8 ms on random busy scenes). tbands, t2x, t2h, t2v, t8 PASS; replay
+builds. opengl.c, lagoon_scene_renderer.c, lagoon_smooth.c, main.c compile with the real flags.
+Expected motion at 240 fullscreen (scale 4): camera 3 px/8 pictures = 2,1,2,1 quarter pixels
+(never still); window (scale 3): 1 unit per picture with one 2 in eight.
+Not yet tested on the real screen (needs the user's build).
+Round 15 first play (Dec 4, 04:50, phone video Lagoonvideotest.mp4, fullscreen, wide view ~398 px):
+the strip LEFT of the SNES picture (x < left) showed an old picture that did not scroll. Logs:
+6613 layer pictures, 0 refused, layer self-checks 29 ok / 0 failed (so the layers were right).
+Cause: the scissor of the last clipped sprite group (clip_left pieces clip at x = left) was still
+on when the scene FBO was cleared -> left of the clip line neither colour nor depth was cleared,
+the stale depth blocked the new background. Fix: scissor off before both clears (opengl.c;
+both patches regenerated). The CPU reference cannot see this (it models drawing, not clears).
+Round 15 second play (Dec 4, 04:59, scissor fixed): user: "stutters now, but the image is cleaner,
+pretty sure it's way better". Logs: 10901 layer pictures, 0 refused, checks 48/0. But fields short
+of pictures 129 of 2792 (4.6%; before layers 1.5%), and 94 fields with only 1-2 of 4 pictures
+(before: 5) = stalls of 8-12 ms. 24296 texture uploads (2.2 per picture), 2383 MB.
+Likely causes, both fixed (round 15b):
+- every sprite group texture was REALLOCATED (glTexImage2D) whenever its size changed (every
+  field: poses change the box) -> driver waits. Now storage only grows (rounded up to 64), uploads
+  are glTexSubImage2D; the shader reads width x height only.
+- groups were formed anew whenever two characters' moves coincided for one picture (merge ->
+  every group re-uploaded, then split next picture). Now a field keeps its groups (placed each at
+  its own move) unless a group's members really move apart. tlayers: + 82 later pictures of the
+  same field, each character moving on by its own amount: PASS.
+- uniform locations cached. Measuring added: exit line "[gpu-layers] compose avg/max ms, composes
+  over 2 ms, texture allocations"; Lagoon exit line has group_rebuilds; and the engine's own per
+  present CSV (SNESRECOMP_GL_TIMING=path: upload_ms (includes the layer compose), draw, swap).
+Round 15b RESULT (Dec 4, 05:05, 240 fullscreen, town -> caves -> monster fights, 86 s):
+user: "town looked fantastic, caves fantastic, monsters pretty good".
+Fields short of a picture 0.7% (CPU half-pixel path 1.5%, round 15 first try 4.6%); fields with
+1-2 pictures: 2 (was 94). Layer compose avg 0.091 ms, max 1.79 ms, 0 over 2 ms; texture
+allocations 28 for the whole session; 15736 layer pictures, 0 refused, checks 68/0; group
+rebuilds 4414 (~1.1 per field). GL timing CSV: upload+compose median 0.009 ms, p99 0.46 ms;
+swap median 0.14 ms. Game 59.8 fields/s. STEP 1 DONE (1e pacing not needed for now).
+Open, minor: the engine OSD (volume bar etc.) is not drawn on layer pictures.

@@ -46,6 +46,12 @@ int LagoonSmooth_SecondCore(void);
  * LAGOON_HALF_PIXELS=0 turns it off): 1 when a source_w x source_h picture
  * should be presented at double size. */
 int LagoonSmooth_HalfPixels(int source_w, int source_h);
+/* gabbycat4 round 15: 1 after LagoonSmooth_DrawInbetween built GPU layers for
+ * this picture (dst was not drawn). Then call LagoonSmooth_SubmitLayers with
+ * the keyed 1x overlay (boss HUD, cameo, toast; key = transparent) before
+ * returning from the draw hook. */
+int LagoonSmooth_LayersPending(void);
+void LagoonSmooth_SubmitLayers(const uint32_t *overlay, unsigned w, unsigned h, uint32_t key);
 void LagoonSmooth_BeginPicture(double alpha);
 /* The base picture may carry in-between pictures only when nothing else is
  * drawn over the scene (no fade, no loader, no Game Over panel). */
