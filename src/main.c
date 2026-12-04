@@ -512,11 +512,13 @@ static int LagoonHost_MapKey(int key,int modifiers,int pressed) {
     }return 1;
 }
 
+static void LagoonHost_SubmitTvLayers(const uint8_t *field,int width,int height);
 static int LagoonHost_DrawFrame(uint8_t *dst,size_t pitch,const uint8_t *field,int width,int height,double alpha) {
     LagoonSmooth_BeginPicture(alpha);
     if(!LagoonWide_DrawFrame(dst,pitch,field,width,height,alpha))
         for(int y=0;y<height;y++)memcpy(dst+(size_t)y*pitch,field+(size_t)y*width*4,(size_t)width*4);
     LagoonBossHud_Draw(dst,pitch,field,(size_t)width*4,(unsigned)width,(unsigned)height,RtlStateGeneration());
+    if(LagoonSmooth_LayersPending())LagoonHost_SubmitTvLayers(field,width,height); /* gabbycat4 round 17: 60 Hz TV */
     return 1;
 }
 /* gabbycat4 half-pixel pictures: 1x overlays (boss bar, cameo, toast) drawn on
@@ -533,6 +535,15 @@ static void LagoonHost_DrawOverlays1x(uint8_t *dst,size_t pitch,const uint8_t *f
         int x=width-iw-4,y=4;if(x<0)x=0;
         for(int row=0;row<ih;row++)memcpy(dst+(size_t)(y+row)*pitch+(size_t)x*4,image+(size_t)row*iw,(size_t)iw*4);
     }
+}
+/* gabbycat4 round 17 (60 Hz TV): this field's GPU layers with the overlays
+ * (boss bar, cameo moved with the smoothed camera, toast) as the top layer. */
+static void LagoonHost_SubmitTvLayers(const uint8_t *field,int width,int height){
+    if(width<=0||width>512||height!=224)return;
+    int sx=0,sy=0;LagoonSmooth_LastShift(&sx,&sy);
+    for(size_t i=0;i<(size_t)width*height;i++)lagoon_overlay_layer[i]=LAGOON_OVERLAY_KEY;
+    LagoonHost_DrawOverlays1x((uint8_t*)lagoon_overlay_layer,(size_t)width*4,field,width,height,sx,sy,1);
+    LagoonSmooth_SubmitLayers(lagoon_overlay_layer,(unsigned)width,(unsigned)height,LAGOON_OVERLAY_KEY);
 }
 static void LagoonHost_Double(uint8_t *dst,size_t pitch,const uint32_t *src,size_t src_pitch_px,int sw,int sh,int keyed){
     for(int y=0;y<sh;y++){
@@ -594,6 +605,7 @@ static int LagoonHost_DrawInbetween(uint8_t *dst,size_t pitch,const uint8_t *fie
         LagoonHost_Double(dst,pitch,lagoon_overlay_layer,(size_t)w1,w1,h1,1);
         return 1;
     }
+    if(LagoonSmooth_LayersPending()){LagoonHost_SubmitTvLayers(field,width,height);return 1;} /* gabbycat4 round 17b: 60 Hz TV, second core */
     LagoonBossHud_Draw(dst,pitch,field,(size_t)width*4,(unsigned)width,(unsigned)height,RtlStateGeneration());
     if(!present("LAGOON_EASTER_EGG_DISABLE"))
         LagoonEasterEgg_DrawView(dst,pitch,(unsigned)width,(unsigned)height,SDL_GetTicks(),RtlStateGeneration(),(width-256)/2-sx,-sy);

@@ -1,74 +1,230 @@
-# Lagoon Recomp — gabbycat4's eye-comfort fork
+# Lagoon: Easy on the Eyes (gabbycat4's fork)
 
-> **This is an unofficial fork** of [rages4calm/LagoonSNESRecomp](https://github.com/rages4calm/LagoonSNESRecomp).
+> **An unofficial fork** of [rages4calm/LagoonSNESRecomp](https://github.com/rages4calm/LagoonSNESRecomp).
 > The original port keeps Lagoon's authentic 30 fps feel with quality-of-life
-> features. This fork aims at the **least eye strain**: the highest refresh
-> rate, the least blur and no slowdown. All the original port's features are
-> still here. Everything this fork adds is optional and can be switched in the
-> in-game **Options → Comfort** tab or in `config.ini`.
+> features. This fork aims at the **least eye strain**: even motion, the least
+> blur and no slowdown, on a high-refresh monitor **and** on a plasma TV or CRT.
+> All the original port's features are still here; everything this fork adds
+> is optional and lives in the in-game **Options → Comfort** tab.
 
-**What this fork adds** (branch `main`, developed on `smooth-motion`):
+Lagoon (SNES) moves its world only 30 times a second, in jumps of a few
+pixels. On a modern LCD/LED monitor that reads as blur and judder; on a plasma
+TV or a CRT as a double image. This fork adds what the SNES could never do:
 
-- **Smooth motion at 120, 180 or 240 pictures per second.** Lagoon moves its
-  world 30 times a second; the in-between pictures are drawn from the game's
-  own data, so characters glide instead of hopping. At 240 the game runs at
-  59.94 fields/s (239.76 Hz) so it fits a 240 Hz screen; music is unaffected.
-- **Half-pixel motion** (2x pictures): motion in half-pixel steps for sharper, steadier movement.
-- **Steady camera**: no stop-and-go when walking diagonally.
-- **Remove slowdown**: gives the game's processor more time so busy places
-  (town) never chug. Music and sound keep their original timing.
-- **Screen shake off**: the boss quake (Samson) keeps the picture still; the
-  event and its sound still happen.
-- **Drawing on several cores**: each picture is drawn by three CPU cores
-  together (identical pixels), so no pictures are skipped at 240.
-- Guards, doors, NPCs, the chicken, cave monsters and Samson stay in one piece
-  and in step while smoothed.
+- **Even motion at 120, 180 or 240 pictures a second.** In-between pictures
+  are made from the game's own data (where the camera and every character
+  really are), so the scenery glides and characters move in one piece
+  instead of hopping.
+- **Drawn by the graphics card, a quarter pixel at a time.** Once per game
+  field the CPU builds a few small layers (the background, the roofs and
+  HUD, each group of sprites that moves together) and the **graphics card**
+  places them for every picture, at the screen's own resolution: ¼ SNES pixel
+  on a 1080p screen. The scene moves on every single refresh, never standing
+  still and then jumping. This is the technique of the
+  [Final Fantasy I Origins](https://github.com/gabbycat4/FinalFantasy1OriginsEasyOnTheEyes)
+  port (see [How the smooth picture works](#how-the-smooth-picture-works)).
+- **A 60 Hz TV mode for plasma TVs and CRTs:** the TV is the clock, every
+  picture is shown exactly once, and the halfway picture of each game step
+  is added so nothing is shown twice in the same place
+  ([Monitor or TV?](#monitor-or-tv-one-switch)).
+- **Steady camera:** no stop-and-go when walking diagonally.
+- **Remove slowdown:** more processor time for the game, so busy places
+  (the town) never chug. Music and sound keep their timing.
+- **Screen shake off:** the boss quake keeps the picture still; the event and
+  its sound still happen.
+- **Soften busy floors** (optional): calms fine high-contrast patterns
+  (roofs, cave floors) in motion; backgrounds only.
+- **Second core:** the game runs the next field on a second CPU core while
+  the current one is shown, so pictures stay evenly spaced.
+- Guards, doors, townspeople, the chicken, cave monsters and Samson stay in
+  one piece and in step while smoothed.
 
-| `[Lagoon]` key in `config.ini` | Values | Default |
+Everything above changes only the picture (and, with Remove slowdown, gives
+the game more time); the game itself plays as on a SNES.
+
+**You need your own ROM.** No game data is included. Bring a clean
+*Lagoon (USA)* dump (unheadered, 1 MiB, CRC32 `d2554270`); the game checks it
+before it runs.
+
+## Download (Linux)
+
+Get the latest version from the
+[Releases page](https://github.com/gabbycat4/LagoonSNESRecomp/releases/latest):
+**[`Lagoon-EyeComfort-x86_64.AppImage`](https://github.com/gabbycat4/LagoonSNESRecomp/releases/latest/download/Lagoon-EyeComfort-x86_64.AppImage)**.
+Make it executable (right-click → Properties → *Allow executing as program*,
+or `chmod +x Lagoon-EyeComfort-x86_64.AppImage`), then double-click it. The
+first time, the game asks for your ROM and checks it.
+
+- Built in an Ubuntu 24.04 container with a current **SDL3** inside (native
+  Wayland and X11 windows), so it runs on Linux desktops from 2024 on:
+  Ubuntu 24.04+, Fedora 40+, Arch/CachyOS, Manjaro and similar. If it does
+  not start, install `fuse2` (`libfuse2` on Ubuntu) or run it with
+  `--appimage-extract-and-run`.
+- Settings and saves are kept in `~/.local/share/LagoonEyeComfort`.
+- The download starts with the eye-comfort setup on: 16:9 widescreen,
+  borderless full screen, **120 pictures a second**, half pixels, steady
+  camera, no slowdown, no screen shake. Then pick your screen (next section).
+  **Alt+Enter** switches between full screen and a window.
+
+### Windows
+
+**There are no new Windows builds**: they can't be tested here, and an
+untested build isn't worth shipping. The earlier **0.5.2-1 Windows zip stays on
+the Releases page** (it has that version's features, not this one's). The code
+still builds on Windows the same way as the original port
+([Build & mod](docs/BUILDING.md); `scripts/release/build_release.sh windows`
+cross-compiles a zip), but this version is **untested there**: the
+graphics-card drawing and the TV mode are written for the OpenGL presenter,
+and Windows uses Direct3D 11 by default, where the in-between pictures are
+drawn the older way on the CPU. Try it if you like, and tell us how it goes.
+
+## Monitor or TV? One switch
+
+In game: **Options → Comfort → Screen** (applies at the next start). Pick what
+you play on:
+
+| Screen | What it does | For |
 |---|---|---|
-| `PicturesPerSecond` | 60 (off), 120, 180, 240 | 60 |
+| **Monitor** | 120 / 180 / 240 pictures a second (**Pictures per second** row), graphics-card in-between pictures at ¼ pixel | an LCD / LED / OLED monitor of 120 Hz or more, ideally with FreeSync or G-Sync |
+| **TV 60 Hz** | 60 pictures a second with VSync, the TV as the clock, whole-number scaling (sharpest), even motion at 60 | a plasma TV, a CRT, or any 60 Hz screen |
+| **TV 60 Hz, fill** | the same, but the picture fills the screen | the same, if you prefer a bigger picture (see below) |
+
+### Why a plasma TV (or a CRT) wants 60, not 240
+
+The SNES was made for CRT TVs. A CRT, and a plasma TV too, shows each picture
+as a short flash of light, so a moving picture stays sharp to your eye. An
+LCD/LED monitor instead **holds** each picture until the next one, and your
+eye, following the motion, smears it. The 240 pictures a second exist for
+those monitors: many small steps instead of a few big ones, so less smear.
+
+A plasma or CRT doesn't need that and can't use it: a TV's HDMI input takes
+**60 pictures a second**, never 120 or 240. So on a TV the game shows 60
+sharp pictures with VSync on, and three things make them even:
+
+- **The TV is the clock.** The next game field starts as soon as the TV has
+  shown the last picture, so the game follows the TV's exact rate (60.00
+  instead of the SNES's 60.10) and no picture is ever shown twice. Waiting
+  for the PC's own clock as well made the two clocks fight: pictures of 8 to
+  37 ms instead of 16.7, a repeated picture every few seconds. If the
+  pictures ever take longer than a refresh (see the compositor note below),
+  the game stops following the TV by itself, prints a note in the terminal
+  and never runs slow.
+- **Even motion at 60.** Lagoon moves its world every second field. On a
+  sharp plasma that is each step shown twice in the same place: a double
+  image. TV mode draws the halfway position on the second field (Nasir's
+  3-pixel step becomes 1.5 + 1.5), with the same graphics-card layers as the
+  monitor mode, so every flash of the TV moves.
+- **Whole-number scaling.** Every SNES pixel is exactly 3×3 or 4×4 screen
+  pixels, so every pixel is the same width and nothing shimmers. On a
+  1024×768 plasma that is a 3× picture (672 of the 768 lines) with black
+  borders.
+
+**TV 60 Hz, fill** stretches the picture to the full height instead (3.43× on
+a 1024×768 plasma). Some rows are then one screen pixel taller than others,
+and on fine patterns that can shimmer a little while the picture scrolls.
+Some people prefer the bigger picture; that's why it is a choice, not the
+default.
+
+**On the PC: no double VSync.** A desktop compositor that syncs to the screen
+as well (XFCE's, by default) makes every other picture wait two refreshes:
+the game stutters. On XFCE: *Settings → Window Manager Tweaks → Compositor*,
+untick *Enable display compositing* (or keep it and tick *Display fullscreen
+overlay windows directly*, and play fullscreen).
+
+**On the TV itself:** use *Game* mode, turn off motion smoothing, set the
+picture size to *Just Scan* / *Screen Fit* (no overscan), and set the PC's
+output to the TV's own resolution. Plasma screens can keep a faint image of
+things that never move (the HUD): take breaks, and turn on the TV's pixel
+shift if it has one.
+
+**An older PC is fine.** Tested on an Intel i5-4570 with a 2 GB Radeon
+(HD 7800 series) and a Samsung 43" plasma at 1024×768: the game needs about
+5 ms of each 16.7 ms field (17.8 ms at its very worst), every picture lands
+exactly one refresh apart, and the second core keeps the sound even.
+
+## How the smooth picture works
+
+1. **Read the motion, don't guess it.** Every field the game's own memory
+   says where the camera is and where every character stands. Each sprite
+   piece is tied to its character, so a character moves in one piece, and a
+   pose change appears at once instead of sliding.
+2. **Take the picture apart.** Once per field the background (both layers,
+   with a margin for the edges motion reveals), the HUD, and each group of
+   sprites that moves together become small textures at the SNES's own size.
+   They are sent to the graphics card only when they change.
+3. **Put it together on the graphics card.** For every picture, the graphics
+   card places each layer at its position for that moment (¼ pixel at 1080p)
+   and composes them by the SNES's own priority rules (roofs in front of
+   Nasir, sprite order, HUD on top). The CPU only computes positions: about
+   0.1 ms a picture.
+4. **Check it.** At every new scene and every second, the layers drawn at
+   the game's own positions are compared with the game's real picture pixel
+   for pixel; if they ever differ, that scene goes back to the CPU drawing.
+5. **Keep the timing even.** At 240 the game runs at 59.94 fields a second so
+   that four pictures fit each field on a 240 Hz screen (the music is
+   unaffected), and the next field runs on a second core while pictures are
+   shown. On a TV, the TV's refresh is the clock.
+
+Why it matters: at 240 Lagoon's camera moves 3 pixels per game step, which is
+8 pictures. In half-pixel steps that came out 1, 1, 1, 0: the scene stood
+still one picture in four, then jumped, which an LED shows as a blur on busy
+roofs. In quarter-pixel steps it moves on every picture. `notes.txt` has the
+measurements behind every step.
+
+## Recommended settings
+
+In game: **Options → Comfort** (**R2 / Ctrl+comma**, then the Comfort tab):
+
+| Setting | Recommended |
+|---|---|
+| Screen | **Monitor** on an LCD/LED/OLED monitor; **TV 60 Hz** (or **TV 60 Hz, fill**) on a plasma or CRT. Next start |
+| Steady camera | **On** |
+| Remove slowdown | **On** |
+| Screen shake | **Off** |
+| Soften busy floors | **Off**; try **Light** or **Medium** if fine patterns still bother you in motion |
+| Pictures per second | **240** on a 240 Hz monitor (**180** also works well), your monitor's rate or lower otherwise. Next start (TV: always 60) |
+| Half pixels | **On** (needed for the graphics-card in-between pictures) |
+
+The same as `[Lagoon]` keys in `config.ini`:
+
+| Key | Values | Default |
+|---|---|---|
+| `ScreenType` | 0 Monitor, 1 TV 60 Hz, 2 TV 60 Hz fill | 0 |
+| `PicturesPerSecond` | 60 (off), 120, 180, 240 | 120 in the download |
 | `HalfPixels` | 1 / 0 | 1 |
 | `SmoothCamera` | 1 / 0 | 1 |
-| `CpuSpeed` | 100 (original) / 150 (no slowdown), up to 400 | 100 |
-| `ScreenShake` | 1 / 0 | 1 |
-| `DrawThreads` | 1–4 | 3 |
+| `CpuSpeed` | 100 (original) / 150 (no slowdown), up to 400 | 150 in the download |
+| `ScreenShake` | 1 / 0 | 0 in the download |
+| `SoftenFloors` | 0 Off, 1 Light, 2 Medium | 0 |
+| `GpuLayers` | 1 / 0 (0: in-between pictures on the CPU) | 1 |
 | `SecondCore` | 1 / 0 | 1 |
+| `DrawThreads` | 1–4 (CPU drawing only) | 3 |
 
-Pictures per second and half pixels apply when the game starts; the others
-apply at once. Developed and tested on Linux (CachyOS, Ryzen 7 2700, RX 6600,
-240 Hz FreeSync). Windows/macOS builds are untested; on Windows each picture is
-drawn by one core. Build it the same way as the original port
-([Build & mod](docs/BUILDING.md)); `scripts/release/build_release.sh` makes the
-release packages. **Bring your own clean Lagoon USA ROM.**
+**Troubleshooting**
 
-### Download this fork
+- **Stutter at 120/180/240:** use full screen with FreeSync/G-Sync on (on KDE:
+  Adaptive sync *Always*); check that Second core and Half pixels are On.
+- **Stutter or about 40 pictures a second on a TV:** the desktop compositor is
+  syncing too (see above). The terminal says `VSync lock OFF` when this happens.
+- **Testing:** `LAGOON_SCREEN=tv` (or `tvfill`, `monitor`) chooses the screen for
+  one run; `LAGOON_GPU_LAYERS=0` draws the in-between pictures on the CPU;
+  `LAGOON_SMOOTH_LOG=FILE` logs every picture; `SNESRECOMP_FRAME_TIMING=FILE`
+  logs every field's timing. On exit the terminal reports the pictures drawn,
+  the self-checks and any audio gaps.
 
-| System | Download |
-|---|---|
-| **Linux** (desktops from 2024 on: Ubuntu 24.04+, Fedora 40+, Arch/CachyOS…) | [Lagoon-EyeComfort-x86_64.AppImage](https://github.com/gabbycat4/LagoonSNESRecomp/releases/latest/download/Lagoon-EyeComfort-x86_64.AppImage) |
-| **Windows 10/11** (64-bit, lightly tested) | [Lagoon-EyeComfort-win-x64.zip](https://github.com/gabbycat4/LagoonSNESRecomp/releases/latest/download/Lagoon-EyeComfort-win-x64.zip) |
+Build it the same way as the original port ([Build & mod](docs/BUILDING.md));
+`scripts/release/build_release.sh linux` makes the AppImage in a container.
+Developed on Linux (CachyOS; Ryzen 7 with an RX 6600 and a 240 Hz FreeSync
+monitor, and the i5-4570 plasma PC above).
 
-[All releases, notes & checksums](https://github.com/gabbycat4/LagoonSNESRecomp/releases).
-The first start asks for your own ROM. The downloads start with the
-eye-comfort setup already on: 16:9 widescreen, borderless full screen, 120
-pictures per second, half pixels, steady camera, no slowdown and no screen
-shake. With a 180 or 240 Hz monitor, raise **Pictures per second** in
-**Options → Comfort** and restart. **Alt+Enter** switches between full screen
-and a window.
-
-- **Linux:** make the AppImage executable (right-click → Properties → *Allow
-  executing as program*, or `chmod +x`), then double-click it. Settings and
-  saves are kept in `~/.local/share/LagoonEyeComfort`. If it does not start,
-  install `fuse2` (`libfuse2` on Ubuntu).
-- **Windows:** extract the whole folder somewhere writable and run
-  `LagoonSNESRecomp.exe` (SmartScreen: *More info → Run anyway*). Settings and
-  saves stay in that folder.
-
-The download buttons below are the **original** port's releases, without this
-fork's changes. Credits: the original port and everything below is by
-rages4calm and contributors ([CREDITS.md](CREDITS.md)), built with
-[SNESRecomp](https://github.com/RetroPortingToolKit/snesrecomp). Same license
-as the original: [PolyForm Noncommercial 1.0.0](LICENSE).
+**Credits:** the original port and everything below is by rages4calm and
+contributors ([CREDITS.md](CREDITS.md)), built with
+[SNESRecomp](https://github.com/RetroPortingToolKit/snesrecomp). This fork's
+engine changes are in `patches/` (graphics-card layers, TV mode, second core,
+timing). Same license as the original:
+[PolyForm Noncommercial 1.0.0](LICENSE). *Lagoon* is © Kemco; this project is
+not affiliated with Kemco and includes none of the game. The download buttons
+below are the **original** port's releases, without this fork's changes.
 
 ---
 

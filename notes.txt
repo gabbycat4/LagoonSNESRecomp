@@ -838,3 +838,76 @@ Round 16b RESULT (Dec 4, 05:40, 240 fullscreen): user "looked fantastic". smooth
 fields of 3922 (0.20%), 9 missing pictures in all (old CPU path 1.5%, round 16 1.4%); the
 once-a-second pattern is gone (two of the eight are back-to-back pairs: room changes).
 STEP 1 + STEP 2 DONE. Next: STEP 3 (plasma TV mode).
+
+Round 17 (Dec 4, ~06:30): 60 Hz TV MODE for plasma / CRT (plan step 3; MM2 v2.1 recipe).
+- Comfort tab row 0 "Screen": Monitor / TV 60 Hz ([Lagoon] ScreenType 0/1, next start; shows
+  "Monitor > TV" until restart; env LAGOON_SCREEN=tv|monitor wins). TV forces 60 pictures/s
+  (Pictures per second shows "60 (TV)"). Menu now 7 rows (y=74+31*row, help at y+17);
+  build-port/comfort-preview(-tv).png. Settings suite PASS (rows shifted; Screen tested as a
+  next-start key, never live; "viewing writes nothing" check kept).
+- Engine (host_main.c/.h, opengl.c/.h; both patches regenerated, reverse-check OK):
+  snesrecomp_tv_mode_set(on) from after_config: VSyncInterval() = 1 regardless of config.ini
+  (session only), opengl: whole-number scaling (ComputeViewport integer_scale) + nearest filter;
+  gpu_layers_scale then = the integer scale, so layer FBO pixels map 1:1 to the screen.
+  VSYNC LOCK (port of MM2's): after the one present per field, with TV mode, VSync, 59-61 Hz
+  display, not decoupled, no second core: the next field starts when the present returns
+  (floor 90% of a field); guard: presents averaging > 105% of a field over 120 fields -> lock
+  OFF for the session with a terminal message (compositor hint). SNESRECOMP_VSYNC_LOCK=0 off.
+  Messages: "[tv] 60 Hz TV mode ON ...", "[tv] VSync lock ON: fields follow the display".
+- Lagoon (lagoon_smooth.c): smooth_on() = pps > 60 || TV (AfterFrame records, Draw). In TV,
+  LagoonSmooth_Draw (one picture per field, alpha 1 -> t = 0.5 then 1.0 of each 2-field step)
+  draws ONLY with GPU layers (calm + verified scene + layer check passed), else the game's own
+  picture; log reasons tv-gpu-layers / tv-plain / tv-not-calm / tv-layers-refused. The layer
+  self-check runs in TV too (no half-pixel CPU check there). main.c: LagoonHost_SubmitTvLayers
+  (overlays as the top layer, as at 240). Soften busy floors stays the user's choice (default Off).
+- MISTAKE CAUGHT: an edit script truncated src/lagoon_smooth.c (open for write before read);
+  the compile checks "passed" on the empty file. Restored from the pre-edit copy and redone;
+  now every check also confirms the object has its 18 LagoonSmooth_ functions. Lesson: never
+  open(f,'w').write(open(f).read()); check file sizes / symbols after scripted edits.
+- Tests: tools/smooth-tests/ttv.c NEW: TV at 60, Nasir 3 px per 2-field step: in the world he
+  moves exactly 1.5 px (3 half units) EVERY picture, guard fixed, camera still and following;
+  monitor at 60 unchanged (no layers). PASS. t8, tlayers PASS; replay builds; all changed files
+  compile with the real flags (0 warnings beyond the engine's old strict-aliasing ones).
+  stub.c's layer functions are weak so a test can supply its own.
+Not yet run: needs the plasma PC (i5-4570, HD 7800, XFCE compositor off, AppImage).
+Round 17 first run (Dec 4, 06:00, LED PC, env LAGOON_SCREEN=tv, 240 Hz monitor so no lock):
+user: "a couple audio skips now". run_tvled.txt: TV ON, layers 2776/2776, checks 47/0,
+compose 0.24 ms. But 4002 fields in 85.0 s with ~17.3 s in Options (guest frozen) -> ~59.0
+fields/s (heartbeat 3600 at 78.6 s says 58.7) instead of 60.1: ~2% slow, beyond the audio
+servo's +/-0.5% -> the audio ring runs dry = skips. At 240 the same PC ran 59.9.
+Suspects (not measured yet): at 60 there is no second core, so the guest (CpuSpeed 150 gives
+it more clocks) + the verified picture + the per-field layer build + checks all run on the main
+thread, and with VSync on a 240 Hz monitor each present can also wait up to 4.2 ms.
+Added (engine common_rtl.c/.h, both patches regenerated): RtlAudioUnderflows() counts audio
+gaps; Lagoon's exit report prints "[lagoon-audio] audio gaps (skips) while playing: N".
+Next run: SNESRECOMP_FRAME_TIMING (per-field times) + GL timing, then decide.
+Round 17 measured (06:12, LED PC): TV (LAGOON_SCREEN=tv) 59.18 fields/s, 10 audio gaps; normal
+240: 59.74, 1 gap. frames_tvled.csv: per field busy (all but wait) mean 9.5 ms, but 78 fields
+over 16.6 ms in 60 s, nearly all from guest_ms (up to 45 ms; CpuSpeed 150 gives the guest 1.5x
+clocks). guest_periods = 1 (not the cause). Each over-long field re-anchors the wall clock (stale
+work dropped) -> ~1.5% slow -> audio ring dry. At 240 the guest runs on the SECOND CORE while the
+main thread draws, so it never competes with drawing.
+Round 17b fix: TV mode uses the second core too.
+- engine: EmuWanted() also in TV mode (not decoupled); in the threaded branch TV presents the
+  field's one picture every field (PresentInbetween, alpha 1) and then runs the VSync lock; the
+  lock is now TvVSyncLock() called from both branches (no "!emu_threaded" condition).
+- Lagoon: LagoonSmooth_SecondCore() = (pps > 60 || TV) && SecondCore; DrawInbetween has a TV
+  branch (1x size, GPU layers at the field's t, else hold = the field's verified picture);
+  main.c LagoonHost_DrawInbetween submits the TV layers + overlays. ttv: + second-core runs
+  (base picture, then the one in-between): Nasir 1.5 px every picture, guard fixed: PASS.
+Round 17b RESULT (06:16, LED PC, LAGOON_SCREEN=tv): user "it's perfect". 0 audio gaps, 59.88
+fields/s, second core jobs 2123 (guest mean 7.6 ms), field intervals median 16.63 ms; in play
+1087 of 1089 pictures were GPU layers (the 1034 "hold" lines were all at frame 0 = title/intro).
+Next: AppImage (container) -> plasma PC test with logs.
+Round 17 PLASMA RESULT (Dec 4, 06:31, i5-4570 + HD 7800, XFCE compositor off, Samsung 43"
+plasma at 1024x768 60 Hz, AppImage, env LAGOON_SCREEN=tv; PlasmaTVtest/631AMtest): user "90%
+perfect, just the screen is too small". [tv] TV mode ON, VSync lock ON at 60.000 Hz; 4505 fields,
+present intervals median 16.67 ms, one > 20 ms; second core guest mean 4.9 ms, max 17.8; 3191
+layer pictures, 0 refused, checks 55/0; audio gaps 1. (An earlier run at 06:25 had TV OFF: the
+menu change had not been made yet; the menu does save ScreenType, user checked.)
+The plasma PC's own config has SmoothCamera = 0 (suggested On).
+Round 17c: Screen row has a third choice "TV 60 Hz, fill" ([Lagoon] ScreenType 2, env
+LAGOON_SCREEN=tvfill): TV mode without whole-number scaling (snesrecomp_opengl_set_tv_fill):
+1024x768 -> 3.43x instead of 3x; layers still drawn at 3x, then stretched (pixels 3 or 4 rows:
+may twinkle on fine patterns, so a choice, not the default). Settings test: three choices both
+ways; whole suite PASS (-Werror). ttv/t8 PASS, patches regenerated (reverse-check OK).

@@ -1,6 +1,24 @@
 --- a/runner/src/desktop/host_main.c
 +++ b/runner/src/desktop/host_main.c
-@@ -1606,6 +1606,10 @@
+@@ -496,8 +496,17 @@
+  * immediate below, so a dropped frame tears instead of halving the rate).
+  * A decoupled presentation or an explicitly disabled frame delay paces
+  * elsewhere and must not also wait on the driver. */
++static bool g_tv_mode;   /* gabbycat4: snesrecomp_tv_mode_set */
++void snesrecomp_opengl_set_tv(int on);
++void snesrecomp_tv_mode_set(int on) {
++  g_tv_mode = on != 0;
++  snesrecomp_opengl_set_tv(g_tv_mode);
++  fprintf(stderr, "[tv] 60 Hz TV mode %s\n", g_tv_mode ? "ON (VSync on, display is the clock, whole-number scaling)" : "off");
++}
++int snesrecomp_tv_mode(void) { return g_tv_mode; }
+ static int VSyncInterval(void) {
+   if (PresentationDecoupled() || g_config.disable_frame_delay) return 0;
++  if (g_tv_mode) return 1;
+   switch (g_config.vsync) {
+     case kSnesVSync_Off:      return 0;
+     case kSnesVSync_Adaptive: return -1;
+@@ -1606,6 +1615,10 @@
    return path;
  }
  
@@ -11,7 +29,7 @@
  static void DrawPpuFrameWithPerf(void) {
    ProfileStamp profile_start = ProfileStart();
    PreparePpuFrame();
-@@ -1616,12 +1620,21 @@
+@@ -1616,12 +1629,21 @@
    int presentation_w = g_snes_width, presentation_h = g_snes_height;
    if (g_game->presentation_geometry)
      g_game->presentation_geometry(g_snes_width, g_snes_height, &presentation_w, &presentation_h);
@@ -37,7 +55,7 @@
      return;
    }
  
-@@ -1853,6 +1866,7 @@
+@@ -1853,6 +1875,7 @@
        memcpy(upload_buffer + (size_t)y * upload_pitch,
               present_buffer + (size_t)y * present_pitch, (size_t)presentation_w * 4);
    ProfileEnd(kProfileCompose, profile_start);
@@ -45,7 +63,7 @@
    profile_start = ProfileStart();
    if (g_config.output_method != kOutputMethod_OpenGL && g_game->renderer_capture) {
      const char *path = DisplayScreenshotPath(g_present_frame);
-@@ -3812,6 +3826,250 @@
+@@ -3812,6 +3835,298 @@
  #endif
  }
  
@@ -254,7 +272,10 @@
 +}
 +
 +static bool EmuWanted(bool paced_custom) {
-+  return paced_custom && g_game->emulation_thread && g_game->emulation_thread() &&
++  /* gabbycat4: TV mode (one picture per field) uses the second core too: the
++   * guest runs the next field while the main thread shows this one. */
++  return (paced_custom || (g_tv_mode && !g_config.disable_frame_delay)) &&
++         g_game->emulation_thread && g_game->emulation_thread() &&
 +         !g_turbo && !snes_runahead_active();
 +}
 +
@@ -293,10 +314,55 @@
 +  RecordFrameTiming(g_present_frame);
 +}
 +
++/* gabbycat4 VSync lock (TV mode; MM2 lesson, Dec 3): one picture per field,
++ * VSync on, a 60 / 59.94 Hz display. The present just returned after the
++ * refresh, so the display is the clock: the next field starts now. Waiting
++ * for the wall clock (60.0988) as well made the two clocks beat: frames of
++ * 8-37 ms on the plasma, a picture shown twice every few seconds (Lagoon
++ * Dec 3: 59.7 pictures/s). Never faster than 90% of a field, in case a driver
++ * ignores VSync. It must never slow the game: when the presents themselves
++ * take longer than a refresh (a desktop compositor syncing again: 16/30 ms
++ * alternating) the lock turns itself off for the session and the wall clock
++ * paces again. The 0.16% between 60.0988 and 60.00 is absorbed by the audio
++ * servo. Called after the field's picture, with or without the second core. */
++static void TvVSyncLock(SnesHostClock *clock, bool paced_realtime, bool paced_custom) {
++  static int lock_allowed = -1;
++  static double lock_prev, lock_sum;
++  static int lock_n, lock_reported;
++  if (lock_allowed < 0) {
++    const char *e = HostGetenv("VSYNC_LOCK");
++    lock_allowed = !(e && e[0] == '0');
++  }
++  const double refresh = DisplayRefresh();
++  const bool lock = g_tv_mode && lock_allowed && paced_realtime && !paced_custom &&
++      VSyncInterval() == 1 && refresh > 58.5 && refresh < 61.5 && !snes_savestate_menu_is_open();
++  if (!lock) { lock_prev = 0; return; }
++  const double period = 1.0 / g_simulation_hz;
++  double t = MonotonicSeconds();
++  if (!lock_reported) {
++    fprintf(stderr, "[tv] VSync lock ON: fields follow the display (%.3f Hz)\n", refresh);
++    lock_reported = 1;
++  }
++  if (lock_prev > 0 && t > lock_prev && t - lock_prev < 1.0) { lock_sum += t - lock_prev; ++lock_n; }
++  if (lock_n == 120) {                       /* 2 s: slower than the game? */
++    if (lock_sum > lock_n * period * 1.05) {
++      fprintf(stderr, "[tv] VSync lock OFF: the display took %.1f ms a picture (%.1f expected) - "
++              "a desktop compositor syncing too? (XFCE: Window Manager Tweaks, Compositor)\n",
++              lock_sum / lock_n * 1000.0, period * 1000.0);
++      lock_allowed = 0;
++    }
++    lock_sum = 0; lock_n = 0;
++  }
++  double floor_t = lock_prev + period * 0.9;
++  if (lock_prev > 0 && t < floor_t && floor_t - t < period) { WaitUntil(floor_t); t = MonotonicSeconds(); }
++  lock_prev = t;
++  clock->next_simulation = t;
++}
++
  int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) {
    if (!game || !game->game_info || !game->display_name) {
      fprintf(stderr, "snesrecomp_desktop_main: descriptor needs display_name and game_info\n");
-@@ -3938,6 +4196,10 @@
+@@ -3938,6 +4253,10 @@
     * settings sees the same opt-in the writer will honour. */
    if (game->rewind_settings) ConfigEnableRewindKeys();
    if (game->after_config) game->after_config();
@@ -307,7 +373,7 @@
    ApplyVolume();
    /* SNESRECOMP_KEYMAP_DUMP=1: what the system hotkeys resolved to, for a
     * headless check that a binding really is bound (a config.ini beside the
-@@ -4657,8 +4919,19 @@
+@@ -4657,8 +4976,19 @@
       * whole crash-capture pipeline (minidump + report + crash copy). */
      host_report_crash_test_tick();
  
@@ -328,7 +394,7 @@
        if (HandleDeviceEvent(&event))
          continue;
        switch (event.type) {
-@@ -4869,24 +5142,55 @@
+@@ -4869,24 +5199,55 @@
        snes_host_clock_reset(&video_clock, video_now, g_simulation_hz, presentation_hz);
        g_reset_clock = false;
      }
@@ -388,7 +454,7 @@
      /* Input-source assignments apply to each keyboard map independently. */
      PollKeyboardControls(snesrecomp_sdl_get_keyboard_state());
  
-@@ -5058,6 +5362,8 @@
+@@ -5058,6 +5419,8 @@
       * than a branch. Never during turbo: speculating about frames that are
       * being skipped costs work for a picture nobody is reading. */
      bool runahead_captured = false;
@@ -397,7 +463,7 @@
      {
        const uint32 word = inputs | GetActiveControllers() | debug_server_get_controller_active_mask();
        if (InputTraceEnabled()) {
-@@ -5068,7 +5374,12 @@
+@@ -5068,7 +5431,12 @@
            fflush(stderr);
          }
        }
@@ -411,7 +477,7 @@
          RtlRunFrame(word);
        else
          runahead_captured = true;   /* it rasterised the speculated frame */
-@@ -5126,10 +5437,45 @@
+@@ -5126,10 +5494,47 @@
        bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
        snes_host_clock_simulation_done(&video_clock, MonotonicSeconds(), keep_debt,
                                        RtlLastFramePeriods());
@@ -447,18 +513,28 @@
 +        if (!EmuStart(emu_word, paced_realtime && g_audio_device != 0))
 +          host_report_breadcrumb("second core: worker unavailable, running inline");
 +      }
-+      if (snes_host_clock_presentation_due(&video_clock, MonotonicSeconds())) {
++      if (snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
++          (g_tv_mode && !paced_custom)) {   /* TV: this field's one picture, always */
 +        double presented_at = MonotonicSeconds();
-+        g_present_alpha = snes_host_clock_alpha(&video_clock, presented_at);
++        g_present_alpha = g_tv_mode && !paced_custom ? 1 : snes_host_clock_alpha(&video_clock, presented_at);
 +        PresentInbetween();
 +        ++presentations;
 +        snes_host_clock_presentation_done(&video_clock, presented_at);
++        if (g_tv_mode && !paced_custom) TvVSyncLock(&video_clock, paced_realtime, paced_custom);
 +      }
 +    } else if (!g_snes->disableRender &&
          (!paced_custom || snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
           (run_frames && frameCtr >= run_frames))) {
        double presented_at = MonotonicSeconds();
-@@ -5145,6 +5491,7 @@
+@@ -5138,6 +5543,7 @@
+       DrawPpuFrameWithPerf();
+       ++presentations;
+       snes_host_clock_presentation_done(&video_clock, presented_at);
++      TvVSyncLock(&video_clock, paced_realtime, paced_custom);
+     }
+     if (run_frames && frameCtr >= run_frames) {
+       running = false;
+@@ -5145,6 +5551,7 @@
      }
    }
  
@@ -493,6 +569,22 @@
    /* Window size at scale 1 for a frame of this width (default: 4:3 on 224). */
    int (*window_base_width)(int frame_w);
    int (*window_base_height)(void);
+@@ -252,6 +270,15 @@
+ /* The whole program. Returns the process exit code. */
+ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv);
+ 
++/* gabbycat4: 60 Hz TV mode (plasma, CRT). Call from after_config, before the
++ * window opens. On: VSync on whatever config.ini says (session only, not
++ * saved), the display is the clock at 60 pictures a second (the "VSync
++ * lock": the next field starts when the present returns; guarded, see
++ * host_main.c), whole-number scaling and no linear filter (every SNES pixel
++ * the same width). SNESRECOMP_VSYNC_LOCK=0 keeps the wall clock. */
++void snesrecomp_tv_mode_set(int on);
++int snesrecomp_tv_mode(void);
++
+ /* The last simulated frame's width, as decided by prepare_frame (256 by
+  * default). For per-title code that composes against the current frame. */
+ int snesrecomp_desktop_frame_width(void);
 --- a/runner/src/beam_frame_driver.c
 +++ b/runner/src/beam_frame_driver.c
 @@ -93,7 +93,10 @@
@@ -636,9 +728,37 @@
    if (within >= RTL_MASTER_CYCLES_PER_FRAME)
      within = RTL_MASTER_CYCLES_PER_FRAME - 1;
    return (uint64_t)snes_frame_counter * RTL_APU_CYCLES_PER_FRAME +
+@@ -2538,6 +2598,10 @@
+ static double s_render_occ_ema = -1.0; /* burst-filtered occupancy, -1 = unset */
+ static bool s_render_priming = true;
+ static int s_render_fade_out;
++/* gabbycat4: audio gaps heard by the player (the ring ran dry while playing:
++ * every one is a skip). Reported at exit by the port. */
++static unsigned long long s_render_underflows;
++unsigned long long RtlAudioUnderflows(void) { return s_render_underflows; }
+ 
+ /* Delivery state belongs to the host clock, not to a guest snapshot. Reset
+  * under the APU lock when the guest queue is replaced, and rebuild the same
+@@ -2702,6 +2766,7 @@
+     s_render_priming = true;
+     s_render_phase = 0;
+     s_render_fade_out = RTL_AUDIO_FADE_FRAMES;
++    ++s_render_underflows;
+     audio_trace_on_output_underflow(available, (uint32_t)(frames - usable));
+     rtl_render_wait(out + usable*2, frames - usable);
+   }
 --- a/runner/src/common_rtl.h
 +++ b/runner/src/common_rtl.h
-@@ -59,6 +59,21 @@
+@@ -3,6 +3,8 @@
+ // See THIRD_PARTY_ATTRIBUTION.md; this project's own work here is PolyForm
+ // Noncommercial, the retained upstream material stays MIT.
+ #pragma once
++/* gabbycat4: times the audio ring ran dry while playing (heard as skips). */
++unsigned long long RtlAudioUnderflows(void);
+ #include <stdint.h>
+ #include <stddef.h>
+ #include "types.h"
+@@ -59,6 +61,21 @@
   * Audio stays on one carried guest clock across multi-frame work. Existing
   * hosts retain their timing until they adopt this contract. */
  void RtlEnableExtendedFrameTiming(void);
@@ -754,7 +874,7 @@
    SnesHdGpuDestroy(g_hd_gpu); g_hd_gpu = NULL; g_hd_tried = false;
    if (g_glsl_shader) GlslShader_Destroy(g_glsl_shader);
    g_glsl_shader = NULL; g_shader_resolved = false;
-@@ -483,8 +486,335 @@
+@@ -483,8 +486,339 @@
    return true;
  }
  
@@ -770,6 +890,10 @@
 +static int g_l_fbo_w, g_l_fbo_h;
 +static unsigned long long g_l_lut_version = ~0ull;
 +static bool g_l_tried, g_l_ok, g_l_env_read, g_l_env_off;
++static bool g_tv;   /* gabbycat4 TV mode: whole-number scaling, no linear filter */
++static bool g_tv_fill;   /* TV mode, but fill the screen (no whole-number scaling) */
++void snesrecomp_opengl_set_tv(int on) { g_tv = on != 0; }
++void snesrecomp_opengl_set_tv_fill(int on) { g_tv_fill = on != 0; }
 +static const SnesGpuLayerFrame *g_l_frame;
 +static int g_l_native_w, g_l_native_h;     /* sticky while a port uses layers */
 +static unsigned long long g_l_pictures, g_l_uploads, g_l_bytes;
@@ -1054,7 +1178,7 @@
 +  snesrecomp_sdl_get_drawable_size(g_window, &dw, &dh);
 +  SnesDisplayViewport vp;
 +  SnesDisplayAspect_ComputeViewport(native_w, native_h, dw, dh,
-+      SnesDisplayAspect_Clamp(g_config.display_aspect), g_config.ignore_aspect_ratio, false, &vp);
++      SnesDisplayAspect_Clamp(g_config.display_aspect), g_config.ignore_aspect_ratio, g_tv && !g_tv_fill, &vp);
 +  if (g_compute_viewport) g_compute_viewport(native_w, native_h, dw, dh, &vp);
 +  int sx = vp.width / native_w, sy = vp.height / native_h, s = sx < sy ? sx : sy;
 +  if (s > kLayerMaxScale) s = kLayerMaxScale;
@@ -1090,7 +1214,7 @@
    size_t size = (size_t)width * (size_t)height;
  
    if (size > g_screen_buffer_size) {
-@@ -514,20 +844,35 @@
+@@ -514,20 +848,35 @@
  
    /* The framework's own aspect maths, rather than a per-game copy: it knows
     * all three pixel aspects the config offers, and centres on both axes. */
@@ -1110,7 +1234,8 @@
 -      g_draw_width, g_draw_height, drawable_width, drawable_height,
 +      place_w, place_h, drawable_width, drawable_height,
        title_ui ? kSnesDisplayAspect_SquarePixels8x7 : SnesDisplayAspect_Clamp(g_config.display_aspect),
-       !title_ui && g_config.ignore_aspect_ratio, false, &viewport);
+-      !title_ui && g_config.ignore_aspect_ratio, false, &viewport);
++      !title_ui && g_config.ignore_aspect_ratio, !title_ui && g_tv && !g_tv_fill, &viewport);
    if (!title_ui && g_compute_viewport)
 -    g_compute_viewport(g_draw_width, g_draw_height, drawable_width, drawable_height, &viewport);
 +    g_compute_viewport(place_w, place_h, drawable_width, drawable_height, &viewport);
@@ -1129,9 +1254,18 @@
      if (!g_hd_tried) { g_hd_gpu = SnesHdGpuCreate(); g_hd_tried = true; }
      enhanced = SnesHdGpuRender(g_hd_gpu, g_hd_frame, g_config.mode7.scale,
          (unsigned)viewport.width, (unsigned)viewport.height,
+@@ -556,7 +905,7 @@
+   if (title_ui || g_glsl_shader == NULL) {
+     glViewport(viewport.x, viewport.y, viewport.width, viewport.height);
+     glUseProgram(g_program);
+-    int filter = !title_ui && g_config.linear_filtering ? GL_LINEAR : GL_NEAREST;
++    int filter = !title_ui && g_config.linear_filtering && !g_tv ? GL_LINEAR : GL_NEAREST;
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+     glBindVertexArray(title_ui ? g_ui_VAO : g_VAO);
 --- a/runner/src/desktop/opengl.h
 +++ b/runner/src/desktop/opengl.h
-@@ -34,3 +34,53 @@
+@@ -34,3 +34,58 @@
  #ifdef __cplusplus
  }
  #endif
@@ -1183,5 +1317,10 @@
 + * (between BeginDraw and EndDraw; read during EndDraw only). */
 +void snesrecomp_gpu_layers_submit(const SnesGpuLayerFrame *frame);
 +/* Totals since start: layer pictures, texture uploads, bytes uploaded. */
++/* gabbycat4 TV mode (host_main.c snesrecomp_tv_mode_set): whole-number scaling, nearest. */
++void snesrecomp_opengl_set_tv(int on);
++/* TV mode filling the screen: no whole-number scaling (bigger; pixels of
++ * slightly uneven size). Call with snesrecomp_tv_mode_set. */
++void snesrecomp_opengl_set_tv_fill(int on);
 +void snesrecomp_gpu_layers_stats(unsigned long long *pictures, unsigned long long *uploads,
 +                                 unsigned long long *bytes);

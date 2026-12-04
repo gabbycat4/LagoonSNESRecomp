@@ -37,8 +37,9 @@ static int zoom_save_failed;
 /* gabbycat4 Comfort tab: eye-comfort options ([Lagoon] keys of lagoon_smooth.c).
  * Steady camera and slowdown removal apply live (the host takes the change);
  * pictures per second and half pixels apply the next time the game starts. */
-enum {COMFORT_CAMERA,COMFORT_SLOWDOWN,COMFORT_SHAKE,COMFORT_SOFTEN,COMFORT_PICTURES,COMFORT_HALF,COMFORT_ROWS};
+enum {COMFORT_SCREEN,COMFORT_CAMERA,COMFORT_SLOWDOWN,COMFORT_SHAKE,COMFORT_SOFTEN,COMFORT_PICTURES,COMFORT_HALF,COMFORT_ROWS};
 static unsigned comfort_selected,comfort_camera=1,comfort_cpu=100,comfort_shake=1,comfort_pictures=60,comfort_half=1;
+static unsigned comfort_screen=0,comfort_screen_now=0;   /* gabbycat4: 0 high-refresh monitor, 1 60 Hz TV, 2 TV filling the screen (next start) */
 static unsigned comfort_soften=0;   /* gabbycat4: Soften busy floors 0 Off (default), 1 Light, 2 Medium (live) */
 static unsigned comfort_changed,comfort_pictures_now=60,comfort_half_now=1;   /* what this session runs with */
 static int comfort_save_failed;
@@ -215,6 +216,7 @@ void LagoonSettings_Configure(const char *path){
  value=1;if(text&&!locate(text,bytes,"HalfPixels",1,1,&a,&b,&c,&value,&section,&nl))value=1;comfort_half=value;comfort_half_now=value;
  value=1;if(text&&!locate(text,bytes,"ScreenShake",1,1,&a,&b,&c,&value,&section,&nl))value=1;comfort_shake=value;
  value=0;if(text&&!locate(text,bytes,"SoftenFloors",0,2,&a,&b,&c,&value,&section,&nl))value=0;comfort_soften=value>2?0:value;
+ value=0;if(text&&!locate(text,bytes,"ScreenType",0,2,&a,&b,&c,&value,&section,&nl))value=0;comfort_screen=comfort_screen_now=value>2?0:value;
  free(text);
 }
 unsigned LagoonSettings_SoftenFloors(void){return comfort_soften;}
@@ -227,7 +229,10 @@ int LagoonSettings_TakeComfortChange(unsigned *steady_camera,unsigned *cpu_speed
 }
 static void comfort_change(unsigned command){
  int back=command==LAGOON_SETTINGS_LEFT;
- if(comfort_selected==COMFORT_CAMERA){
+ if(comfort_selected==COMFORT_SCREEN){
+  comfort_screen=(comfort_screen+(back?2:1))%3;
+  comfort_save_failed=!persist_setting("ScreenType",comfort_screen,0,2);
+ }else if(comfort_selected==COMFORT_CAMERA){
   comfort_camera=!comfort_camera;comfort_changed=1;
   comfort_save_failed=!persist_setting("SmoothCamera",comfort_camera,1,1);
  }else if(comfort_selected==COMFORT_SLOWDOWN){
@@ -378,28 +383,33 @@ static void tabs(void){
  }
 }
 static void comfort_image(void){
- static const char *names[]={"Steady camera","Remove slowdown","Screen shake","Soften busy floors","Pictures per second","Half pixels"};
- static const char *help[]={"Evens out the camera's stop-and-go on diagonal walks.",
+ static const char *names[]={"Screen","Steady camera","Remove slowdown","Screen shake","Soften busy floors","Pictures per second","Half pixels"};
+ static const char *help[]={"TV: plasma or CRT, 60 Hz. Fill: bigger, pixels less even. RESTART to apply.",
+  "Evens out the camera's stop-and-go on diagonal walks.",
   "More processor time: busy places never chug. Music unchanged.",
   "Off keeps the picture still when a boss quakes the ground.",
   "Calms fine patterns (roofs, floors) in motion. Backgrounds only.",
   "Smoother, less blur. 240 needs a 240 Hz screen. RESTART to apply.",
   "Motion in half-pixel steps (120 or more). RESTART to apply."};
  for(unsigned row=0;row<COMFORT_ROWS;row++){
-  int y=74+(int)row*37;char value[16];   /* six rows above the key help at y=305 */
-  if(row==comfort_selected){rect(20,y-4,600,36,LAGOON_UI_SELECT);LagoonUI_Cursor(panel,WIDTH,HEIGHT,29,y+5,LAGOON_UI_GOLD);}
+  int y=74+(int)row*31;char value[24];   /* seven rows between the subtitle and the rule above the key help */
+  if(row==comfort_selected){rect(20,y-3,600,31,LAGOON_UI_SELECT);LagoonUI_Cursor(panel,WIDTH,HEIGHT,29,y+5,LAGOON_UI_GOLD);}
   text(50,y,names[row],LAGOON_UI_FG);
-  if(row==COMFORT_CAMERA)snprintf(value,sizeof value,"%s",comfort_camera?"On":"Off");
+  if(row==COMFORT_SCREEN){static const char *full[]={"Monitor","TV 60 Hz","TV 60 Hz, fill"},*brief[]={"Monitor","TV","TV fill"};
+   if(comfort_screen==comfort_screen_now)snprintf(value,sizeof value,"%s",full[comfort_screen%3]);
+   else snprintf(value,sizeof value,"%s > %s",brief[comfort_screen_now%3],brief[comfort_screen%3]);}
+  else if(row==COMFORT_CAMERA)snprintf(value,sizeof value,"%s",comfort_camera?"On":"Off");
   else if(row==COMFORT_SLOWDOWN){if(comfort_cpu==100)snprintf(value,sizeof value,"Off");else if(comfort_cpu==150)snprintf(value,sizeof value,"On");else snprintf(value,sizeof value,"%u%%",comfort_cpu);}
   else if(row==COMFORT_SHAKE)snprintf(value,sizeof value,"%s",comfort_shake?"On":"Off");
   else if(row==COMFORT_SOFTEN)snprintf(value,sizeof value,"%s",comfort_soften==2?"Medium":comfort_soften?"Light":"Off");
   /* Next-start options show "now -> after restart" until the game restarts. */
+  else if(row==COMFORT_PICTURES&&comfort_screen_now&&comfort_screen)snprintf(value,sizeof value,"60 (TV)");
   else if(row==COMFORT_PICTURES){if(comfort_pictures==comfort_pictures_now)snprintf(value,sizeof value,"%u",comfort_pictures);
    else snprintf(value,sizeof value,"%u > %u",comfort_pictures_now,comfort_pictures);}
   else if(comfort_half==comfort_half_now)snprintf(value,sizeof value,"%s",comfort_half?"On":"Off");
   else snprintf(value,sizeof value,"%s > %s",comfort_half_now?"On":"Off",comfort_half?"On":"Off");
   text(602-LagoonUI_TextWidth(value,1),y,value,LAGOON_UI_GOLD);
-  LagoonUI_TextSmall(panel,WIDTH,HEIGHT,50,y+21,help[row],LAGOON_UI_DIM);
+  LagoonUI_TextSmall(panel,WIDTH,HEIGHT,50,y+17,help[row],LAGOON_UI_DIM);
  }
 }
 static void journal_image(void){

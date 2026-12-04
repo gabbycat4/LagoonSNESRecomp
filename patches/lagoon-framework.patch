@@ -1530,7 +1530,6 @@ index 60804fc..5d88d90 100644
  
  #endif /* SNESRECOMP_BEAM_FRAME_DRIVER_H */
 diff --git a/runner/src/common_rtl.c b/runner/src/common_rtl.c
-index 7dfb333..a688d56 100644
 --- a/runner/src/common_rtl.c
 +++ b/runner/src/common_rtl.c
 @@ -6,6 +6,7 @@
@@ -1549,7 +1548,7 @@ index 7dfb333..a688d56 100644
  #include "snes_runahead.h"
  #if defined(SNESRECOMP_NET)
  #include "snes_netplay.h"
-@@ -203,11 +205,11 @@ uint64_t g_main_cpu_cycles_estimate = 0;
+@@ -203,11 +205,11 @@
  // graphics decompression hammers $2118/$2122 thousands of times per
  // frame, and the next APU-port access used to convert that entire
  // fictional backlog into SPC cycles at once. Measured on MMX (audio_trace
@@ -1564,7 +1563,7 @@ index 7dfb333..a688d56 100644
  // still over-clock the SPC and complete fast; that part is required:
  // at hardware-real SPC pace MMX's boot upload blocks a single frame
  // for >5 s and trips the per-frame watchdog (measured, 2026-06-09).
-@@ -216,7 +218,7 @@ uint64_t g_apu_last_sync_cycles = 0;
+@@ -216,7 +218,7 @@
  
  // Set while the interp816 bridge (interp tier / LLE task scheduler) is driving:
  // the bridge advances the SPC itself, per interpreted opcode, by guest master
@@ -1573,7 +1572,7 @@ index 7dfb333..a688d56 100644
  // NOT also fire (double-count). Guards rtl_accumulate_apu_catchup below. Only
  // the interp path sets it; the compiled steady-state path is unaffected.
  int g_interp_apu_driving = 0;
-@@ -292,10 +294,70 @@ static int16 g_audio_last_output_l;
+@@ -292,10 +294,70 @@
  static int16 g_audio_last_output_r;
  static void rtl_sync_apu_frame_boundary(void);
  
@@ -1646,7 +1645,7 @@ index 7dfb333..a688d56 100644
    if (within >= RTL_MASTER_CYCLES_PER_FRAME)
      within = RTL_MASTER_CYCLES_PER_FRAME - 1;
    return (uint64_t)snes_frame_counter * RTL_APU_CYCLES_PER_FRAME +
-@@ -331,7 +393,7 @@ static uint64_t fp_fnv1a(const uint8_t *p, size_t n) {
+@@ -331,7 +393,7 @@
  #define RTL_SAV_MAGIC rtl_snapshot_magic(g_snes && g_snes->cart && g_snes->cart->dsp1)
  /* v4: dropped Dma.pad[7] blob tail.
   * v5: optional game-specific chunk appended after the snes_saveload blob
@@ -1655,7 +1654,7 @@ index 7dfb333..a688d56 100644
   *     resume contexts so a load can rebuild its scheduler fibers from any
   *     game mode or a fresh process. v4 files still load (no chunk).
   * v6: beamMasterLast removed from the snes_saveload region (host-only
-@@ -564,7 +626,7 @@ void RtlReset(int mode) {
+@@ -564,7 +626,7 @@
      g_rtl_game_info->hardware_reset();
  }
  
@@ -1664,7 +1663,7 @@ index 7dfb333..a688d56 100644
   * always-compiled, zero cost when off. Emits per-frame changed bytes of low
   * WRAM ($0000-$1FFF) in the EXACT jsonl shape snesref produces, so the two
   * traces diff directly. Sampled at end-of-frame (after run_frame), mirroring
-@@ -700,34 +762,65 @@ static void recomp_dspreg_trace_tick(void) {
+@@ -700,34 +762,65 @@
  /* Native DSP output-stream capture (co-sim audio hunt). Reads the samples the
   * S-DSP PRODUCED this frame straight from dsp->sampleBuffer (the always-on ring,
   * per CLAUDE.md ring-buffer rule) using the monotonic sampleWrite counter, and
@@ -1693,10 +1692,7 @@ index 7dfb333..a688d56 100644
 +        s_dspout_enabled = p && p[0];
 +        const char *drain=getenv("SNESRECOMP_DSPOUT_DRAIN");
 +        s_dspout_offline_drain=drain && strcmp(drain,"1")==0;
-     }
--    if (!enabled) return;
--    if (!g_snes || !g_snes->apu || !g_snes->apu->dsp) return;
--    if (!f) { f = fopen(getenv("SNESRECOMP_DSPOUT"), "wb"); if (!f) { enabled = 0; return; } }
++    }
 +    if (s_dspout_enabled && g_snes && g_snes->apu && g_snes->apu->dsp) {
 +        /* Explicit offline diagnostic sink, with host playback disabled. It
 +         * consumes delivery only; synthesis and the monotonic write stay real. */
@@ -1706,7 +1702,10 @@ index 7dfb333..a688d56 100644
 +        }
 +        audio_capture_begin(&s_dspout_cursor, RtlStateGeneration(),
 +                            g_snes->apu->dsp->sampleWrite);
-+    }
+     }
+-    if (!enabled) return;
+-    if (!g_snes || !g_snes->apu || !g_snes->apu->dsp) return;
+-    if (!f) { f = fopen(getenv("SNESRECOMP_DSPOUT"), "wb"); if (!f) { enabled = 0; return; } }
 +}
 +static void recomp_dspout_capture(void) {
 +    static FILE *f;
@@ -1749,7 +1748,7 @@ index 7dfb333..a688d56 100644
   * See common_rtl.h. The device model lives in snes/joypad.c; this is the
   * host-facing surface plus the launch-time environment override.
   */
-@@ -763,7 +856,7 @@ int RtlPlayerCount(void) { return joypad_player_count(); }
+@@ -763,7 +856,7 @@
  
  /* SNES_MULTITAP=port1|port2|both|off. Applied once, before the first frame,
   * so a launcher or a soak script can turn a tap on without a rebuild. It
@@ -1758,7 +1757,7 @@ index 7dfb333..a688d56 100644
   * built-in default. */
  static void RtlApplyMultitapEnv(void) {
    static int applied = 0;
-@@ -783,7 +876,7 @@ static void RtlApplyMultitapEnv(void) {
+@@ -783,7 +876,7 @@
    } else {
      fprintf(stderr,
              "SNES_MULTITAP=%s not understood "
@@ -1767,7 +1766,7 @@ index 7dfb333..a688d56 100644
      return;
    }
    fprintf(stderr, "snesrecomp: multitap port1=%d port2=%d (%d seats)\n",
-@@ -793,6 +886,7 @@ static void RtlApplyMultitapEnv(void) {
+@@ -793,6 +886,7 @@
  bool RtlRunFrame(uint32 inputs) {
    s_guest_main_thread = true;
    if (g_rtl_game_info->frame_begin && !g_rtl_game_info->frame_begin(&inputs)) return false;
@@ -1775,7 +1774,7 @@ index 7dfb333..a688d56 100644
  #ifdef SNES_COSIM
    /* Co-sim (dev/diagnostics only): connect the coordinator once, before the
     * first frame executes. Boot ran deterministically already; the co-sim
-@@ -842,7 +936,7 @@ bool RtlRunFrame(uint32 inputs) {
+@@ -842,7 +936,7 @@
    /* DETERMINISTIC AUDIO CONSUMER (SNES_COSIM_AUDIO=1). Production is paced by the
     * guest frame (rtl_sync_apu_frame_boundary), NOT by the audio device. An
     * earlier design had RtlRenderAudio cycle the SPC for its own shortfall so the
@@ -1784,7 +1783,7 @@ index 7dfb333..a688d56 100644
     * Headless has no audio thread, so the SPC starves (~40x slow). Here we MODEL
     * the consumer deterministically: drain one frame of samples at the exact SNES
     * rate (32040 / 60.0988 = 533.12 samples/frame). This paces the SPC to the
-@@ -868,7 +962,7 @@ bool RtlRunFrame(uint32 inputs) {
+@@ -868,7 +962,7 @@
  #endif
  #ifdef SNES_COSIM
    /* Co-sim fidelity (env-gated for A/B): production's main loop calls
@@ -1793,7 +1792,7 @@ index 7dfb333..a688d56 100644
     * raster-IRQ simulation. The headless harness omits it, so the raster IRQ
     * never fires and IRQ-managed guest state diverges from the oracle (e.g. MMX's
     * $0BA0 raster-ack flag stays governed only by the bootstrap clear). Running it
-@@ -1136,11 +1230,14 @@ bool RtlLoadSnapshotFromMemory(const void *data, size_t size) {
+@@ -1136,11 +1230,14 @@
    PpuResetWidescreenOamHistory(g_snes->ppu);
    if (g_rtl_game_info && g_rtl_game_info->on_state_loaded)
      g_rtl_game_info->on_state_loaded(hdr[1]);
@@ -1809,7 +1808,7 @@ index 7dfb333..a688d56 100644
   * See common_rtl.h for why the guest blob alone is not a rollback snapshot.
   */
  
-@@ -1162,7 +1259,7 @@ typedef struct RtlRollbackResidue {
+@@ -1162,7 +1259,7 @@
    uint8    apu_frame_time_valid;
    uint8    pad[3];
    /* v2: the interpreter bridge's cross-frame execution state. See
@@ -1818,7 +1817,7 @@ index 7dfb333..a688d56 100644
     * master cycles than the frame it replaces. */
    uint8    interp[1024];   /* sized against interp_bridge_rb_state_size() */
    /* v3: guest hardware state that lives in host globals rather than in the
-@@ -1171,7 +1268,7 @@ typedef struct RtlRollbackResidue {
+@@ -1171,7 +1268,7 @@
     *                 master clocks per bus access in banks $80-FF off this one
     *                 bit, so a rewind that left it on the discarded timeline
     *                 re-ran the identical code for a different number of
@@ -1827,7 +1826,7 @@ index 7dfb333..a688d56 100644
     *                 apuCatchupCycles and autoJoyTimer move while guest memory
     *                 stays byte-identical.
     *   last_hdmaen   $420C shadow the raster journal reads.
-@@ -1234,7 +1331,7 @@ size_t RtlRollbackSnapshotBound(void) {
+@@ -1234,7 +1331,7 @@
    return base+exec+extra;
  }
  
@@ -1836,7 +1835,7 @@ index 7dfb333..a688d56 100644
   * Each group of host state that a rollback restore must put back is owned by
   * a named pair, in the file that owns the state. psxrecomp does the same with
   * its *_resync_after_restore() family; the point is that a subsystem author
-@@ -1411,6 +1508,22 @@ static bool s_loaded_execution_valid;
+@@ -1411,6 +1508,22 @@
   * every savestate did before v7. */
  static bool s_loaded_execution_keeps_clock;
  
@@ -1859,7 +1858,7 @@ index 7dfb333..a688d56 100644
  void RtlSaveExecutionState(SaveLoadInfo *sli) {
    RtlRollbackResidue r;
    rtl_rb_residue_capture(&r);
-@@ -1599,7 +1712,7 @@ void RtlAudioRewindProducer(uint32_t cursor) {
+@@ -1599,7 +1712,7 @@
    RtlApuUnlock();
  }
  
@@ -1868,7 +1867,7 @@ index 7dfb333..a688d56 100644
    char name[128];
    RtlEnsureSaveDir();
    RtlSaveSlotPath(slot, name, sizeof(name));
-@@ -1611,9 +1724,12 @@ void RtlSaveLoad(int cmd, int slot) {
+@@ -1611,9 +1724,12 @@
    host_report_breadcrumb("savestate %s: %s",
        cmd == kSaveLoad_Save ? "save" : "load", name);
    if (cmd == kSaveLoad_Save)
@@ -1883,7 +1882,7 @@ index 7dfb333..a688d56 100644
  }
  
  
-@@ -1661,7 +1777,7 @@ uint8 *RomPtr(uint32_t addr) {
+@@ -1661,7 +1777,7 @@
        }
        g_fail = true;
      }
@@ -1892,7 +1891,7 @@ index 7dfb333..a688d56 100644
       * channel for backwards investigation. printf'ing every bad
       * read floods stderr with millions of identical lines. */
      cpu_trace_offrails("RomPtr-invalid", addr);
-@@ -1678,8 +1794,8 @@ static int _writereg_dma_count = 0;
+@@ -1678,8 +1794,8 @@
  void WriteReg(uint16 reg, uint8 value) {
    /* Advance emulated beam time before the write lands.
     *
@@ -1903,7 +1902,7 @@ index 7dfb333..a688d56 100644
     * matter how many cycles it costs. The interpreter does the opposite: it
     * calls snes_sync_master_clock after every opcode. That asymmetry is what
     * loses raster splits scheduled close together: snes_advance_beam's IRQ
-@@ -1698,7 +1814,7 @@ void WriteReg(uint16 reg, uint8 value) {
+@@ -1698,7 +1814,7 @@
     * frequent syncing keeps each delta small. */
    if (g_snes)
      snes_sync_master_clock(g_snes, g_cpu.master_cycles);
@@ -1912,7 +1911,7 @@ index 7dfb333..a688d56 100644
    // MSU-1 ($2000-$2007). Inert unless a pack is armed, so the open-bus
    // default (no-op + log) is preserved byte-for-byte when disabled.
    if (g_snes && cart_has_sa1(g_snes->cart) &&
-@@ -1760,7 +1876,7 @@ void WriteReg(uint16 reg, uint8 value) {
+@@ -1760,7 +1876,7 @@
  
  
  uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
@@ -1921,7 +1920,7 @@ index 7dfb333..a688d56 100644
    // MSU-1 ($2000-$2007). An absent device leaves the data bus undriven.
    if (g_snes && cart_has_sa1(g_snes->cart) &&
        ((reg >= 0x2200 && reg < 0x2400) ||
-@@ -1780,12 +1896,12 @@ uint8 ReadRegOpenBus(uint16 reg, uint8 open_bus) {
+@@ -1780,12 +1896,12 @@
    if (reg >= 0x2100 && reg < 0x2140) {
      return ppu_read(g_ppu, reg & 0xff);
    } else if (reg >= 0x2140 && reg < 0x2180) {
@@ -1936,7 +1935,7 @@ index 7dfb333..a688d56 100644
       * Routed through snes_readReg so the SNES core can return the
       * controller-presence signature (bit 0 set after the implicit
       * "16 reads done" state). Phase B koopa-stomp investigation
-@@ -1815,7 +1931,7 @@ uint8 ReadReg(uint16 reg) {
+@@ -1815,7 +1931,7 @@
  uint16 ReadRegWord(uint16 reg) {
    // APU port quirk: 16-bit CMP $2140 must see a CONSISTENT outPorts
    // snapshot. Two separate ReadReg calls would each catch the APU
@@ -1945,7 +1944,7 @@ index 7dfb333..a688d56 100644
    // before host has read HI (port 1), so host sees a torn value. Read
    // both ports atomically (single guest-time sync) for the APU-port range.
    if (reg >= 0x2140 && reg <= 0x217F) {
-@@ -1851,10 +1967,10 @@ static void WriteVramWord(Ppu *ppu, uint16 value) {
+@@ -1851,10 +1967,10 @@
    WsShadowOnVramWrite((uint16_t)(adr & 0x7fff), value);
    /* With incOnHigh=1 (VMAIN bit 7), the pointer advances after the high
     * byte ($2119). A 16-bit STA $2118 writes both bytes atomically, so
@@ -1958,7 +1957,7 @@ index 7dfb333..a688d56 100644
     * mode, so we unconditionally advance by one word. */
    ppu->vramPointer += ppu->vramIncrement;
  }
-@@ -1903,7 +2019,7 @@ void rtl_accumulate_apu_catchup(void) {
+@@ -1903,7 +2019,7 @@
  #ifdef SNES_COSIM
    /* Shared APU clock (see common_rtl.h): pure touch-delta pacing, NO wall
     * baseline. The baseline reads the co-sim virtual wall clock, which derives
@@ -1967,7 +1966,7 @@ index 7dfb333..a688d56 100644
     * cyc*8, compiled blocks charge region-weighted static costs), so it would
     * re-introduce the per-side skew this mode exists to remove. Touch credit is
     * deliberately unscaled 256/touch (SNESRECOMP_APU_TOUCH_CYCLES ignored):
-@@ -1922,7 +2038,7 @@ void rtl_accumulate_apu_catchup(void) {
+@@ -1922,7 +2038,7 @@
     * clock at the true SPC:master ratio (exactly like the interp816 ref),
     * instead of the +256/APU-touch synthetic estimate. Two recomp instances
     * that boot IDENTICALLY and differ ONLY in this pacing choice stay
@@ -1976,7 +1975,7 @@ index 7dfb333..a688d56 100644
     * the off-cue's first observable effect, cleanly localized. Cached once. */
    static int s_accurate = -1;
    if (s_accurate < 0) { const char *e = getenv("SNES_COSIM_ACCURATE_APU");
-@@ -1955,7 +2071,7 @@ void rtl_accumulate_apu_catchup(void) {
+@@ -1955,7 +2071,7 @@
    // advance APU on this pass; cycles accumulate for the next touch.
    /* DIAGNOSTIC OVERRIDE (audio hunt, env-gated): rescale the per-touch credit.
     * The estimate charges 256 master cycles per HW touch, but a tight APU poll
@@ -1985,7 +1984,7 @@ index 7dfb333..a688d56 100644
     * SPC time during port-heavy phases (boot/stage-load uploads measured 17-45x
     * realtime, 220s of APU audio discarded at the output ring). Set
     * SNESRECOMP_APU_TOUCH_CYCLES=20 to charge ~20 master cycles per touch. */
-@@ -1981,7 +2097,7 @@ void rtl_accumulate_apu_catchup(void) {
+@@ -1981,7 +2097,7 @@
    // the (possibly rare) APU touches. Inject wall-clock time at the SPC's
    // real rate (~1.024 MHz) so engine state keeps tracking real time and
    // handshakes can never freeze. ADDITIVE to the touch credit, never a
@@ -1994,7 +1993,7 @@ index 7dfb333..a688d56 100644
    // Consumer presence is inferred from sampleRead movement, so this is
    // automatic per game and per moment, no config.
    //
-@@ -1992,7 +2108,7 @@ void rtl_accumulate_apu_catchup(void) {
+@@ -1992,7 +2108,7 @@
      static uint64_t consume_seen_ms, wall_last_ms;
      Dsp *dsp = g_snes->apu->dsp;
      /* audio_trace_wall_ms() is a deterministic virtual clock under SNES_COSIM
@@ -2003,7 +2002,7 @@ index 7dfb333..a688d56 100644
       * port-write scheduler, so the whole APU-pacing path is deterministic. */
      uint64_t now_ms = audio_trace_wall_ms();
      if (rtl_netplay_locks_audio()) {
-@@ -2125,6 +2241,41 @@ void rtl_sync_apu_to_cpu_locked(void) {
+@@ -2125,6 +2241,41 @@
  #endif
  }
  
@@ -2045,7 +2044,7 @@ index 7dfb333..a688d56 100644
  static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
                                              bool update_cpu_result,
                                              bool live_transfer) {
-@@ -2182,12 +2333,12 @@ static bool RtlUploadSpcImageFromDpInternal(CpuState *cpu,
+@@ -2182,12 +2333,12 @@
  
    /* First-upload vs subsequent-upload semantics differ. The very first
     * upload from CPU after reset goes through the SNES SPC IPL bootROM,
@@ -2060,7 +2059,7 @@ index 7dfb333..a688d56 100644
     * point. The terminator's target field is benign on subsequent
     * uploads.
     *
-@@ -2411,7 +2562,7 @@ void RtlAudioSetFastForward(bool active) {
+@@ -2411,7 +2562,7 @@
   *
   * So the consumer flexes. Each call we read the ring's occupancy, compare it
   * against a target cushion, and consume natives at a rate up to +/-0.5% off
@@ -2069,7 +2068,7 @@ index 7dfb333..a688d56 100644
   * exact `frames` the host asked for, with interpolation phase carried across
   * calls so block boundaries have no seam. +/-0.5% is ~8 cents, an order of
   * magnitude below the ~25 cents where pitch drift becomes noticeable, and it
-@@ -2430,7 +2581,7 @@ void RtlAudioSetFastForward(bool active) {
+@@ -2430,7 +2581,7 @@
  /* Occupancy is sampled at callback entry, but production arrives in 534-native
   * bursts once per emulated frame, so the raw reading sawtooths by more than the
   * servo's whole proportional band (+/-160 natives). Feeding that straight in
@@ -2078,7 +2077,7 @@ index 7dfb333..a688d56 100644
   * at the callback rate, which is an order of magnitude above where tape wow
   * becomes objectionable. Smooth the burst out before the servo sees it. */
  #define RTL_AUDIO_OCC_EMA        0.05
-@@ -2440,7 +2591,7 @@ void RtlAudioSetFastForward(bool active) {
+@@ -2440,13 +2591,17 @@
  #define RTL_AUDIO_FADE_FRAMES    64
  
  static double s_render_phase;      /* fractional native position, carried over */
@@ -2087,7 +2086,17 @@ index 7dfb333..a688d56 100644
  static int16 s_render_hold_r;      /* interpolation partner across calls       */
  static int s_render_starved;       /* in a starvation episode (drives fade-in) */
  static int s_render_fade_pos;      /* fade-in progress, carried across calls   */
-@@ -2461,6 +2612,19 @@ static void rtl_reset_audio_delivery(void) {
+ static double s_render_occ_ema = -1.0; /* burst-filtered occupancy, -1 = unset */
+ static bool s_render_priming = true;
+ static int s_render_fade_out;
++/* gabbycat4: audio gaps heard by the player (the ring ran dry while playing:
++ * every one is a skip). Reported at exit by the port. */
++static unsigned long long s_render_underflows;
++unsigned long long RtlAudioUnderflows(void) { return s_render_underflows; }
+ 
+ /* Delivery state belongs to the host clock, not to a guest snapshot. Reset
+  * under the APU lock when the guest queue is replaced, and rebuild the same
+@@ -2461,6 +2616,19 @@
    s_render_fade_out = RTL_AUDIO_FADE_FRAMES;
  }
  
@@ -2107,7 +2116,7 @@ index 7dfb333..a688d56 100644
  static void rtl_render_wait(int16 *out, int frames) {
    for (int i = 0; i < frames; ++i) {
      int weight = s_render_fade_out > 0 ? --s_render_fade_out : 0;
-@@ -2470,7 +2634,7 @@ static void rtl_render_wait(int16 *out, int frames) {
+@@ -2470,7 +2638,7 @@
    if (!s_render_fade_out) s_render_hold_l = s_render_hold_r = 0;
  }
  /* Host output rate. Defaults to the native rate, so a host that never calls
@@ -2116,7 +2125,7 @@ index 7dfb333..a688d56 100644
   * which is correct for every shipped default config, all of which open the
   * device at 32040 (or 32000, inside the servo's range). */
  static double s_render_output_rate = RTL_AUDIO_NATIVE_RATE;
-@@ -2482,7 +2646,7 @@ static double s_render_output_rate = RTL_AUDIO_NATIVE_RATE;
+@@ -2482,7 +2650,7 @@
   * removing it removed the only rate conversion in the chain. Every host whose
   * AudioFreq is user-configurable (all the Family A hosts accept 11025-48000)
   * must report the obtained rate here, or a user who sets 44100 gets audio
@@ -2125,7 +2134,7 @@ index 7dfb333..a688d56 100644
   *
   * Called once from host audio init, before the device is unpaused and hence
   * before any callback can run, so no lock is needed. */
-@@ -2538,7 +2702,7 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
+@@ -2538,7 +2706,7 @@
    int usable = frames;
    if (available < need) {
      /* Starving. Emit every frame we can actually source rather than blanking
@@ -2134,7 +2143,7 @@ index 7dfb333..a688d56 100644
       * 533 perfectly good samples were queued. */
      if (available < 2) {
        usable = 0;
-@@ -2563,8 +2727,8 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
+@@ -2563,8 +2731,8 @@
       *
       * Progress is carried in a static across calls rather than derived from `i`.
       * Keyed on `i`, a recovery spread over several short callbacks restarts the
@@ -2145,7 +2154,13 @@ index 7dfb333..a688d56 100644
       * delivered more than RTL_AUDIO_FADE_FRAMES frames, leaving every
       * subsequent callback permanently ramped despite a healthy ring. */
      if (s_render_starved) {
-@@ -2603,6 +2767,81 @@ static void rtl_render_native(Dsp *dsp, int16 *out, int frames) {
+@@ -2598,11 +2766,87 @@
+     s_render_priming = true;
+     s_render_phase = 0;
+     s_render_fade_out = RTL_AUDIO_FADE_FRAMES;
++    ++s_render_underflows;
+     audio_trace_on_output_underflow(available, (uint32_t)(frames - usable));
+     rtl_render_wait(out + usable*2, frames - usable);
    }
  }
  
@@ -2227,7 +2242,7 @@ index 7dfb333..a688d56 100644
  void RtlRenderAudio(int16 *audio_buffer, int samples, int channels) {
    assert(channels == 2);
  
-@@ -2720,7 +2959,7 @@ void RtlSramFilePath(char *buf, size_t buflen) {
+@@ -2720,7 +2964,7 @@
  }
  
  void RtlMigrateLegacySram(const char *legacy_title) {
@@ -2237,10 +2252,18 @@ index 7dfb333..a688d56 100644
    if (strcmp(s_save_root, "saves") != 0) return;
    char cur_path[128];
 diff --git a/runner/src/common_rtl.h b/runner/src/common_rtl.h
-index e636234..430ac13 100644
 --- a/runner/src/common_rtl.h
 +++ b/runner/src/common_rtl.h
-@@ -59,6 +59,21 @@ bool rtl_apu_frame_timeline_active(void);
+@@ -3,6 +3,8 @@
+ // See THIRD_PARTY_ATTRIBUTION.md; this project's own work here is PolyForm
+ // Noncommercial, the retained upstream material stays MIT.
+ #pragma once
++/* gabbycat4: times the audio ring ran dry while playing (heard as skips). */
++unsigned long long RtlAudioUnderflows(void);
+ #include <stdint.h>
+ #include <stddef.h>
+ #include "types.h"
+@@ -59,6 +61,21 @@
   * Audio stays on one carried guest clock across multi-frame work. Existing
   * hosts retain their timing until they adopt this contract. */
  void RtlEnableExtendedFrameTiming(void);
@@ -2262,7 +2285,7 @@ index e636234..430ac13 100644
  double RtlLastFramePeriods(void);
  bool rtl_apu_extended_frame_timing(void);
  void rtl_apu_snapshot_pacing(uint64_t *frame_start_master, uint8_t *frame_time_valid);
-@@ -67,6 +82,13 @@ void rtl_accumulate_apu_catchup(void);
+@@ -67,6 +84,13 @@
  /* Caller holds RtlApuLock. Before the first frame, retain bootstrap synthetic
   * pacing; afterward synchronize reads to the authoritative guest timestamp. */
  void rtl_sync_apu_to_cpu_locked(void);
@@ -2276,7 +2299,7 @@ index e636234..430ac13 100644
  
  #ifdef SNES_COSIM
  // Co-sim shared APU clock (SNES_COSIM_APU_SHARED=1, dev-only): pace the SPC
-@@ -286,9 +308,19 @@ enum {
+@@ -286,9 +310,19 @@
  };
  
  void RtlSaveLoad(int cmd, int slot);
@@ -2296,7 +2319,7 @@ index e636234..430ac13 100644
  /* Report the rate the host actually opened the audio device at, so the consumer
   * can convert the SPC's native 32040 Hz onto it. MUST be called from host audio
   * init (before the device is unpaused) by any host whose rate is configurable —
-@@ -353,6 +385,8 @@ bool RtlLoadSnapshot(const char *filename);
+@@ -353,6 +387,8 @@
  struct SaveLoadInfo;
  void RtlSaveExecutionState(struct SaveLoadInfo *sli);
  bool RtlLoadExecutionState(struct SaveLoadInfo *sli);
@@ -2505,10 +2528,9 @@ index a1e1802..2ac0be5 100644
  uint32 interp_bridge_lle_resume_pc(void);
  void interp_bridge_set_lle_bounce_exclusions(const uint32 *targets,
 diff --git a/runner/src/desktop/host_main.c b/runner/src/desktop/host_main.c
-index d65335e..1aff9d2 100644
 --- a/runner/src/desktop/host_main.c
 +++ b/runner/src/desktop/host_main.c
-@@ -257,6 +257,29 @@ static const char *HostGetenv(const char *name) {
+@@ -257,6 +257,29 @@
    return NULL;
  }
  
@@ -2538,7 +2560,7 @@ index d65335e..1aff9d2 100644
  static uint32 g_win_flags = SDL_WINDOW_RESIZABLE;
  SDL_Window *g_window;
  
-@@ -322,17 +345,63 @@ enum { kProfileGuest, kProfileRaster, kProfileAcquire,
+@@ -322,17 +345,63 @@
         kProfileEvents, kProfileWait, kProfileCount };
  static bool g_profile;
  static unsigned g_profile_frame;
@@ -2603,7 +2625,7 @@ index d65335e..1aff9d2 100644
  
  static void RecordFrameTiming(unsigned frame) {
    if (!g_profile || !g_frame_timings || g_frame_timing_count == kFrameTimingCapacity) return;
-@@ -340,17 +409,35 @@ static void RecordFrameTiming(unsigned frame) {
+@@ -340,17 +409,35 @@
    t->frame = frame;
    t->at = MonotonicSeconds();
    t->periods = RtlLastFramePeriods();
@@ -2643,7 +2665,7 @@ index d65335e..1aff9d2 100644
    g_timings[stage].total += elapsed;
    if (elapsed > g_timings[stage].maximum) {
      g_timings[stage].maximum = elapsed;
-@@ -359,18 +446,29 @@ static void ProfileEnd(unsigned stage, double start) {
+@@ -359,18 +446,29 @@
    ++g_timings[stage].count;
  }
  static void WaitUntil(double deadline) {
@@ -2676,7 +2698,25 @@ index d65335e..1aff9d2 100644
    ProfileEnd(kProfileWait, profile_start);
  }
  static double DisplayRefresh(void) {
-@@ -422,6 +520,9 @@ static const char *g_active_config_file;
+@@ -398,8 +496,17 @@
+  * immediate below, so a dropped frame tears instead of halving the rate).
+  * A decoupled presentation or an explicitly disabled frame delay paces
+  * elsewhere and must not also wait on the driver. */
++static bool g_tv_mode;   /* gabbycat4: snesrecomp_tv_mode_set */
++void snesrecomp_opengl_set_tv(int on);
++void snesrecomp_tv_mode_set(int on) {
++  g_tv_mode = on != 0;
++  snesrecomp_opengl_set_tv(g_tv_mode);
++  fprintf(stderr, "[tv] 60 Hz TV mode %s\n", g_tv_mode ? "ON (VSync on, display is the clock, whole-number scaling)" : "off");
++}
++int snesrecomp_tv_mode(void) { return g_tv_mode; }
+ static int VSyncInterval(void) {
+   if (PresentationDecoupled() || g_config.disable_frame_delay) return 0;
++  if (g_tv_mode) return 1;
+   switch (g_config.vsync) {
+     case kSnesVSync_Off:      return 0;
+     case kSnesVSync_Adaptive: return -1;
+@@ -422,6 +529,9 @@
  static int g_sdl_audio_mixer_volume = SNESRECOMP_SDL_MIX_MAXVOLUME;
  
  static struct RendererFuncs g_renderer_funcs;
@@ -2686,7 +2726,7 @@ index d65335e..1aff9d2 100644
  
  /* Set by the hotkeys; consumed once in the frame loop. */
  static int g_savestate_menu_hotkey;
-@@ -442,10 +543,11 @@ void snesrecomp_request_exit(void) {
+@@ -442,10 +552,11 @@
    if (SDL_PushEvent(&event) <= 0)
      host_report_breadcrumb("host exit request could not be queued: %s", SDL_GetError());
  }
@@ -2699,7 +2739,7 @@ index d65335e..1aff9d2 100644
  static int g_frozen_w, g_frozen_h;
  /* The simulated frame the next present shows. Read by SNESRECOMP_SCREENSHOT
   * and by frame blending, which advances its kept frame once per simulated
-@@ -602,6 +704,16 @@ static void GameReset(void) {
+@@ -602,6 +713,16 @@
  #endif
    g_reset_clock = true;
  }
@@ -2716,7 +2756,7 @@ index d65335e..1aff9d2 100644
  
  /* The Reset hotkey, and the script's `reset`: one path, so a test of the
   * script command is a test of what the player presses. */
-@@ -740,7 +852,7 @@ static void PreparePpuFrame(void) {
+@@ -740,7 +861,7 @@
    if (g_ws_active) flags |= kPpuRenderFlags_NewRenderer;
    PpuBeginDrawing(g_ppu, g_my_pixels,
                    (g_game->native_widescreen ? fw : 256) * 4, flags);
@@ -2725,7 +2765,7 @@ index d65335e..1aff9d2 100644
    if (g_config.mode7.enabled && !g_game->hd_frame &&
        g_config.output_method == kOutputMethod_OpenGL) {
      if (!g_hd_capture) g_hd_capture = SnesHdCaptureCreate();
-@@ -764,6 +876,7 @@ typedef struct {
+@@ -764,6 +885,7 @@
    uint16 cond_value;
    int cond_timeout;   // frames
    int cond_waited;
@@ -2733,7 +2773,7 @@ index d65335e..1aff9d2 100644
    char *dump_tag;     // dump <tag>
    uint32 host_command; // optional zero-frame presentation command
  } ScriptEntry;
-@@ -908,6 +1021,7 @@ static ScriptEntry *NewScriptEntry(int *cap) {
+@@ -908,6 +1030,7 @@
   *   press <buttons> [N]     hold a+b+... for N frames (default 1)
   *                           prefix P2 buttons with p2:, e.g. right+p2:right
   *   loadstate N             load save-state slot N
@@ -2741,7 +2781,7 @@ index d65335e..1aff9d2 100644
   *   reset                   the Reset hotkey's console reset
   *   turbo on|off            change the held-Turbo state at this frame boundary
   *   renderer toggle         invoke the renderer hotkey at this boundary
-@@ -966,11 +1080,18 @@ static void LoadScript(const char *path) {
+@@ -966,11 +1089,18 @@
        e->host_command = kKeys_ToggleRenderer;
        e->wait_frames = pending_wait;
        pending_wait = 0;
@@ -2762,7 +2802,7 @@ index d65335e..1aff9d2 100644
        e->hold_frames = 1;
        e->wait_frames = pending_wait;
        pending_wait = 0;
-@@ -1148,8 +1269,8 @@ static uint32 TickScript(void) {
+@@ -1148,8 +1278,8 @@
      if (g_script_counter > 0) {
        g_script_counter--;
        if (e->mask & kScriptLoadState) {
@@ -2773,7 +2813,7 @@ index d65335e..1aff9d2 100644
          return 0;
        }
        if (e->mask & kScriptReset) {
-@@ -1462,19 +1583,58 @@ static void WritePpm(const char *path, const uint8 *pixel_buffer, int pitch,
+@@ -1462,19 +1592,58 @@
      host_report_breadcrumb("screenshot: wrote %s (%dx%d) at frame %u", path, w, h, frame);
  }
  
@@ -2837,7 +2877,7 @@ index d65335e..1aff9d2 100644
      return;
    }
  
-@@ -1485,6 +1645,7 @@ static void DrawPpuFrameWithPerf(void) {
+@@ -1485,6 +1654,7 @@
     * draw/blend/snapshot/OSD order and upload the same bytes once at the end. */
    uint8 *pixel_buffer = present_buffer;
    int pitch = present_pitch;
@@ -2845,7 +2885,7 @@ index d65335e..1aff9d2 100644
  #if defined(SNESRECOMP_HOST_HAS_BLEND) || SNESRECOMP_FRAME_STAGING_HLE
    const size_t frame_bytes = (size_t)(g_snes_width * render_scale) *
                               (size_t)(g_snes_height * render_scale) * 4u;
-@@ -1501,6 +1662,10 @@ static void DrawPpuFrameWithPerf(void) {
+@@ -1501,6 +1671,10 @@
    }
  #endif
  
@@ -2856,7 +2896,7 @@ index d65335e..1aff9d2 100644
    profile_start = ProfileStart();
    RtlDrawPpuFrame(pixel_buffer, pitch, g_ppu_render_flags);
  #if defined(SNESRECOMP_HOST_HAS_BLEND)
-@@ -1537,24 +1702,6 @@ static void DrawPpuFrameWithPerf(void) {
+@@ -1537,24 +1711,6 @@
      }
    }
  #endif
@@ -2881,7 +2921,7 @@ index d65335e..1aff9d2 100644
    const SnesHdFrame *hd = NULL;
    SnesHdView hd_view;
    if (g_config.mode7.enabled && !g_config.frame_blend) {
-@@ -1674,7 +1821,7 @@ static void DrawPpuFrameWithPerf(void) {
+@@ -1674,7 +1830,7 @@
  #if defined(SNESRECOMP_HOST_HAS_BLEND) || SNESRECOMP_FRAME_STAGING_HLE
    /* One linear, write-only copy into the presenter's buffer -- the access
     * pattern write-combined memory is good at. */
@@ -2890,7 +2930,7 @@ index d65335e..1aff9d2 100644
      const int rows = g_snes_height * render_scale;
      const int row_bytes = g_snes_width * render_scale * 4;
      for (int y = 0; y < rows; y++)
-@@ -1683,8 +1830,55 @@ static void DrawPpuFrameWithPerf(void) {
+@@ -1683,8 +1839,55 @@
    }
  #endif
  
@@ -2946,7 +2986,7 @@ index d65335e..1aff9d2 100644
    g_renderer_funcs.EndDraw();
    ProfileEnd(kProfilePresent, profile_start);
    RecordFrameTiming(g_present_frame);
-@@ -1784,7 +1978,11 @@ static bool HandleDeviceEvent(const SDL_Event *event) {
+@@ -1784,7 +1987,11 @@
   * can be navigated. */
  static bool g_overlay_modal;
  static void SetAudioPaused(bool paused);
@@ -2959,7 +2999,7 @@ index d65335e..1aff9d2 100644
  
  /* Buttons still held when a panel closed, masked from the guest until each
   * is released. The button that closed the panel must not also act in the
-@@ -1944,6 +2142,10 @@ static long g_selftest_pad_frame = -2;
+@@ -1944,6 +2151,10 @@
  static int g_selftest_pad_phase;      /* 0 idle, 1 browser, 2 rewind */
  static int g_selftest_pad_failed;
  static int g_selftest_pad_opened;     /* bit 1: browser opened, bit 2: rewind */
@@ -2970,7 +3010,7 @@ index d65335e..1aff9d2 100644
  /* While the self-test is armed, only the virtual pad is opened: a real
   * controller plugged in would take player 1 and the virtual one would land
   * on seat 2, where no overlay gesture reads -- and a test that then finds
-@@ -1962,10 +2164,50 @@ static void SelftestPadSet(int button, bool down) {
+@@ -1962,10 +2173,50 @@
  static void SelftestPadReleaseAll(void) {
    for (int b = 0; b < 15; b++) SelftestPadSet(b, false);
  }
@@ -3022,7 +3062,7 @@ index d65335e..1aff9d2 100644
  #if SNESRECOMP_SDL3
    SDL_VirtualJoystickDesc desc;
    SDL_INIT_INTERFACE(&desc);
-@@ -1988,6 +2230,7 @@ static void OverlaySelftestPadAttach(void) {
+@@ -1988,6 +2239,7 @@
  static void OverlaySelftestPadMainTick(unsigned frame) {
    static unsigned last_frame = ~0u;
    if (!g_selftest_pad) return;
@@ -3030,7 +3070,7 @@ index d65335e..1aff9d2 100644
    /* The main loop iterates more than once per simulated frame while it
     * paces; act once per frame. */
    if (frame == last_frame) return;
-@@ -2051,11 +2294,28 @@ static void OverlaySelftestPadTick(unsigned pump) {
+@@ -2051,11 +2303,28 @@
   * shapes: the save-state browser is an opaque full-rect panel, the rewind
   * filmstrip belongs across the bottom third of the frame, annotating the
   * moment it describes. */
@@ -3060,7 +3100,7 @@ index d65335e..1aff9d2 100644
      panel = NULL;
  
    /* The draw buffer is the FROZEN FRAME at twice its size, whichever panel
-@@ -2066,29 +2326,54 @@ static void PresentFrozenWithOverlay(void) {
+@@ -2066,29 +2335,54 @@
     * middle of the window. */
    const int base_w = g_frozen_w > 0 ? g_frozen_w : g_snes_width;
    const int base_h = g_frozen_h > 0 ? g_frozen_h : g_snes_height;
@@ -3119,7 +3159,7 @@ index d65335e..1aff9d2 100644
      } else {
        /* Full width, anchored to the bottom, at the strip's own height when
         * it fits (1:1 on the stock field, so its text stays crisp), else
-@@ -2105,9 +2390,10 @@ static void PresentFrozenWithOverlay(void) {
+@@ -2105,9 +2399,10 @@
     * to check that a panel actually reaches the screen rather than inferring
     * it from the module reporting itself open. */
    {
@@ -3133,7 +3173,7 @@ index d65335e..1aff9d2 100644
      if (dump && !*dumped && panel) {
        FILE *f = fopen(dump, "wb");
        if (f) {
-@@ -2122,12 +2408,34 @@ static void PresentFrozenWithOverlay(void) {
+@@ -2122,12 +2417,34 @@
          fclose(f);
          *dumped = 1;
          fprintf(stderr, "[overlay_dump] wrote %s (%dx%d, %s)\n", dump, draw_w, draw_h,
@@ -3169,7 +3209,7 @@ index d65335e..1aff9d2 100644
  }
  
  /* Save-state browser's modal pump. The guest is FROZEN throughout: this loop
-@@ -2166,6 +2474,54 @@ static void RunSavestateMenuLoop(bool *running) {
+@@ -2166,6 +2483,54 @@
                           frames);
  }
  
@@ -3224,7 +3264,7 @@ index d65335e..1aff9d2 100644
  static void RewindKeyDown(int key, int repeat) {
    (void)repeat;
    switch (key) {
-@@ -2263,6 +2619,7 @@ static void ResetAudioTimeline(void) {
+@@ -2263,6 +2628,7 @@
    RtlApuLock();
    g_audiobuffer_end = g_audiobuffer_cur;
    g_audio_primed = false;
@@ -3232,7 +3272,7 @@ index d65335e..1aff9d2 100644
    RtlApuUnlock();
  #if SNESRECOMP_SDL3
    /* The stream callback takes the APU mutex: never acquire SDL's stream
-@@ -2271,13 +2628,31 @@ static void ResetAudioTimeline(void) {
+@@ -2271,13 +2637,31 @@
  #endif
  }
  
@@ -3265,7 +3305,7 @@ index d65335e..1aff9d2 100644
    SDL_UnlockMutex(g_audio_mutex);
    if (g_apu_lock_depth == 0 && g_audio_producer_active)
      RtlAudioWaitForConsumer();
-@@ -2286,6 +2661,8 @@ void RtlApuUnlock(void) {
+@@ -2286,6 +2670,8 @@
  static void HostWaitForAudioProducer(void) {
    if (!g_audio_producer_active || !g_snes || !g_snes->apu) return;
    uint32_t start = (uint32_t)SDL_GetTicks();
@@ -3274,7 +3314,7 @@ index d65335e..1aff9d2 100644
    for (;;) {
      RtlApuLock();
      uint32_t queued = dsp_available(g_snes->apu->dsp);
-@@ -2293,19 +2670,30 @@ static void HostWaitForAudioProducer(void) {
+@@ -2293,19 +2679,30 @@
      RtlApuUnlock();
      if (queued <= HOST_AUDIO_HIGH_WATER) {
        g_audio_consumer_stalled = false;
@@ -3291,12 +3331,12 @@ index d65335e..1aff9d2 100644
        g_audio_stalled_read = read;
 -      return;
 +      break;
-     }
++    }
 +    if (!measured && ProfileAudioProducer()) {
 +      measured = true;
 +      wait_start = MonotonicSeconds();
 +      ++g_profile_audio.highwater_waits;
-+    }
+     }
 +    double sleep_start = measured ? MonotonicSeconds() : 0;
      SDL_Delay(1);
 +    if (measured) {
@@ -3308,7 +3348,7 @@ index d65335e..1aff9d2 100644
  }
  
  /* Backend-agnostic mixer body. SDL2 calls it from its pull callback; SDL3 calls
-@@ -2319,6 +2707,14 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
+@@ -2319,6 +2716,14 @@
    if (!snesrecomp_sdl_lock_mutex(g_audio_mutex)) Die("Mutex lock failed!");
    while (len != 0) {
      if (g_audiobuffer_end - g_audiobuffer_cur == 0) {
@@ -3323,7 +3363,7 @@ index d65335e..1aff9d2 100644
        uint32_t available = dsp_available(g_snes->apu->dsp);
        if (!g_audio_primed && available < HOST_AUDIO_PREFILL) {
          /* Startup/save-load starvation needs a cushion before playback
-@@ -2329,6 +2725,12 @@ static void FillAudioBuffer(Uint8 *stream, int len) {
+@@ -2329,6 +2734,12 @@
        } else {
          g_audio_primed = true;
          RtlRenderAudio((int16 *)g_audiobuffer, g_frames_per_block, g_audio_channels);
@@ -3336,7 +3376,7 @@ index d65335e..1aff9d2 100644
          if (dsp_available(g_snes->apu->dsp) < 4)
            g_audio_primed = false;
        }
-@@ -2392,14 +2794,50 @@ static void SetAudioPaused(bool paused) {
+@@ -2392,14 +2803,50 @@
  #endif
  }
  
@@ -3387,7 +3427,7 @@ index d65335e..1aff9d2 100644
    (void)window;
    if (g_config.shader)
      fprintf(stderr, "Warning: Shaders are supported only with the OpenGL backend\n");
-@@ -2461,15 +2899,21 @@ static void SdlRenderer_BeginDraw(int width, int height, uint8 **pixels, int *pi
+@@ -2461,15 +2908,21 @@
      if (!g_texture)
        Die("SDL texture allocation failed");
      snesrecomp_sdl_set_texture_linear(g_texture, g_config.linear_filtering);
@@ -3412,7 +3452,7 @@ index d65335e..1aff9d2 100644
      g_game->compute_viewport(width, height, output_width, output_height, &viewport);
    g_sdl_present_rect.x = viewport.x;
    g_sdl_present_rect.y = viewport.y;
-@@ -2491,6 +2935,42 @@ static void SdlRenderer_EndDraw(void) {
+@@ -2491,6 +2944,42 @@
    /* SDL3's SDL_RenderTexture takes SDL_FRect, not SDL_Rect. */
    snesrecomp_sdl_render_texture(g_renderer, g_texture, &g_sdl_renderer_rect,
                                  &g_sdl_present_rect);
@@ -3455,7 +3495,7 @@ index d65335e..1aff9d2 100644
    SDL_RenderPresent(g_renderer);
  }
  
-@@ -2501,7 +2981,8 @@ static void SdlRenderer_Reconfigure(void) {
+@@ -2501,7 +2990,8 @@
    if (g_config.output_method != kOutputMethod_SDLSoftware)
      snesrecomp_sdl_set_render_vsync(g_renderer, VSyncInterval());
    if (g_texture)
@@ -3465,7 +3505,7 @@ index d65335e..1aff9d2 100644
  }
  
  static const struct RendererFuncs kSdlRendererFuncs = {
-@@ -2949,14 +3430,16 @@ static void LauncherSeed(RecompLauncherCSettings *ls, RecompLauncherCGameInfo *g
+@@ -2949,14 +3439,16 @@
    ls->enable_audio  = g_config.enable_audio;
    ls->audio_freq    = g_config.audio_freq;
    ls->volume        = g_config.volume;
@@ -3486,7 +3526,7 @@ index d65335e..1aff9d2 100644
    ls->player_src[1] = ConfigHasPlayerSource(1) ? g_config.player_src[1]
                                                 : (g_config.enable_gamepad[1] ? 2 : 0);
    for (int seat = 2; seat < kSnesHostPadSeats && seat < RECOMP_LAUNCHER_MAX_PLAYERS; ++seat)
-@@ -3101,9 +3584,9 @@ static void LauncherCommit(const RecompLauncherCSettings *ls, const char *config
+@@ -3101,9 +3593,9 @@
      /* Seats past the game's count are not on the launcher's page; keep them. */
      if (seat >= 2 && seat >= HostConfiguredSeats()) break;
      g_config.player_src[seat]     = ls->player_src[seat];
@@ -3498,7 +3538,7 @@ index d65335e..1aff9d2 100644
  #endif
    }
    g_config.gamepad_deadzone    = (ls->deadzone[0] * 32767 + 50) / 100;
-@@ -3343,6 +3826,250 @@ static void RunInGameLauncher(bool *running, const char **exit_reason) {
+@@ -3343,6 +3835,298 @@
  #endif
  }
  
@@ -3707,7 +3747,10 @@ index d65335e..1aff9d2 100644
 +}
 +
 +static bool EmuWanted(bool paced_custom) {
-+  return paced_custom && g_game->emulation_thread && g_game->emulation_thread() &&
++  /* gabbycat4: TV mode (one picture per field) uses the second core too: the
++   * guest runs the next field while the main thread shows this one. */
++  return (paced_custom || (g_tv_mode && !g_config.disable_frame_delay)) &&
++         g_game->emulation_thread && g_game->emulation_thread() &&
 +         !g_turbo && !snes_runahead_active();
 +}
 +
@@ -3746,10 +3789,55 @@ index d65335e..1aff9d2 100644
 +  RecordFrameTiming(g_present_frame);
 +}
 +
++/* gabbycat4 VSync lock (TV mode; MM2 lesson, Dec 3): one picture per field,
++ * VSync on, a 60 / 59.94 Hz display. The present just returned after the
++ * refresh, so the display is the clock: the next field starts now. Waiting
++ * for the wall clock (60.0988) as well made the two clocks beat: frames of
++ * 8-37 ms on the plasma, a picture shown twice every few seconds (Lagoon
++ * Dec 3: 59.7 pictures/s). Never faster than 90% of a field, in case a driver
++ * ignores VSync. It must never slow the game: when the presents themselves
++ * take longer than a refresh (a desktop compositor syncing again: 16/30 ms
++ * alternating) the lock turns itself off for the session and the wall clock
++ * paces again. The 0.16% between 60.0988 and 60.00 is absorbed by the audio
++ * servo. Called after the field's picture, with or without the second core. */
++static void TvVSyncLock(SnesHostClock *clock, bool paced_realtime, bool paced_custom) {
++  static int lock_allowed = -1;
++  static double lock_prev, lock_sum;
++  static int lock_n, lock_reported;
++  if (lock_allowed < 0) {
++    const char *e = HostGetenv("VSYNC_LOCK");
++    lock_allowed = !(e && e[0] == '0');
++  }
++  const double refresh = DisplayRefresh();
++  const bool lock = g_tv_mode && lock_allowed && paced_realtime && !paced_custom &&
++      VSyncInterval() == 1 && refresh > 58.5 && refresh < 61.5 && !snes_savestate_menu_is_open();
++  if (!lock) { lock_prev = 0; return; }
++  const double period = 1.0 / g_simulation_hz;
++  double t = MonotonicSeconds();
++  if (!lock_reported) {
++    fprintf(stderr, "[tv] VSync lock ON: fields follow the display (%.3f Hz)\n", refresh);
++    lock_reported = 1;
++  }
++  if (lock_prev > 0 && t > lock_prev && t - lock_prev < 1.0) { lock_sum += t - lock_prev; ++lock_n; }
++  if (lock_n == 120) {                       /* 2 s: slower than the game? */
++    if (lock_sum > lock_n * period * 1.05) {
++      fprintf(stderr, "[tv] VSync lock OFF: the display took %.1f ms a picture (%.1f expected) - "
++              "a desktop compositor syncing too? (XFCE: Window Manager Tweaks, Compositor)\n",
++              lock_sum / lock_n * 1000.0, period * 1000.0);
++      lock_allowed = 0;
++    }
++    lock_sum = 0; lock_n = 0;
++  }
++  double floor_t = lock_prev + period * 0.9;
++  if (lock_prev > 0 && t < floor_t && floor_t - t < period) { WaitUntil(floor_t); t = MonotonicSeconds(); }
++  lock_prev = t;
++  clock->next_simulation = t;
++}
++
  int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv) {
    if (!game || !game->game_info || !game->display_name) {
      fprintf(stderr, "snesrecomp_desktop_main: descriptor needs display_name and game_info\n");
-@@ -3469,6 +4196,10 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
+@@ -3469,6 +4253,10 @@
     * settings sees the same opt-in the writer will honour. */
    if (game->rewind_settings) ConfigEnableRewindKeys();
    if (game->after_config) game->after_config();
@@ -3760,7 +3848,7 @@ index d65335e..1aff9d2 100644
    ApplyVolume();
    /* SNESRECOMP_KEYMAP_DUMP=1: what the system hotkeys resolved to, for a
     * headless check that a binding really is bound (a config.ini beside the
-@@ -3781,6 +4512,12 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
+@@ -3781,6 +4569,12 @@
    g_ppu_render_flags = g_config.new_renderer * kPpuRenderFlags_NewRenderer |
      g_config.no_sprite_limits * kPpuRenderFlags_NoSpriteLimits;
  
@@ -3773,7 +3861,7 @@ index d65335e..1aff9d2 100644
    if (g_config.fullscreen == 1)
      g_win_flags ^= SNESRECOMP_SDL_WINDOW_FULLSCREEN_DESKTOP;
    else if (g_config.fullscreen == 2)
-@@ -3826,6 +4563,9 @@ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **ar
+@@ -3826,6 +4620,9 @@
        g_current_window_scale * WindowBaseHeight();
  
    RendererApply(RendererChoice());
@@ -3783,7 +3871,7 @@ index d65335e..1aff9d2 100644
  #ifndef __ANDROID__
    if (g_config.output_method == kOutputMethod_OpenGL) {
      SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-@@ -4064,6 +4804,17 @@ error_reading:;
+@@ -4064,6 +4861,17 @@
  
    PreparePpuFrame();
  
@@ -3801,7 +3889,7 @@ index d65335e..1aff9d2 100644
    MkDir("saves");
    if (!g_netplay_session) RtlReadSram();
  
-@@ -4078,7 +4829,10 @@ error_reading:;
+@@ -4078,7 +4886,10 @@
     * file is one-shot -- a later plain launch must not resume it again. */
    if (args.resume_state) {
      bool resumed = RtlLoadSnapshot(args.resume_state);
@@ -3813,7 +3901,7 @@ index d65335e..1aff9d2 100644
      host_report_breadcrumb("resume state %s: %s", resumed ? "loaded" : "FAILED to load (kept)",
                             args.resume_state);
      if (resumed) remove(args.resume_state);
-@@ -4117,6 +4871,7 @@ error_reading:;
+@@ -4117,6 +4928,7 @@
    if (frame_timing_path) g_frame_timings = calloc(kFrameTimingCapacity, sizeof(*g_frame_timings));
    bool profile_requested = g_frame_timings ||
        (HostGetenv("HOST_PROFILE") && atoi(HostGetenv("HOST_PROFILE")) != 0);
@@ -3821,7 +3909,7 @@ index d65335e..1aff9d2 100644
    unsigned profile_first = HostGetenv("HOST_PROFILE_START_FRAME")
        ? (unsigned)strtoul(HostGetenv("HOST_PROFILE_START_FRAME"), NULL, 10) : 1;
    if (!profile_first) profile_first = 1;
-@@ -4152,7 +4907,8 @@ error_reading:;
+@@ -4152,7 +4964,8 @@
      }
      if (g_state_generation != RtlStateGeneration()) {
        SnesHdCaptureReset(g_hd_capture);
@@ -3831,7 +3919,7 @@ index d65335e..1aff9d2 100644
        snes_rewind_shutdown();
        snes_rewind_configure();
        g_state_generation = RtlStateGeneration();
-@@ -4163,8 +4919,19 @@ error_reading:;
+@@ -4163,8 +4976,19 @@
       * whole crash-capture pipeline (minidump + report + crash copy). */
      host_report_crash_test_tick();
  
@@ -3853,7 +3941,7 @@ index d65335e..1aff9d2 100644
        if (HandleDeviceEvent(&event))
          continue;
        switch (event.type) {
-@@ -4242,8 +5009,7 @@ error_reading:;
+@@ -4242,8 +5066,7 @@
      {
        int ls = debug_server_consume_loadstate();
        if (ls >= 0 && !g_netplay_session) {
@@ -3863,7 +3951,7 @@ index d65335e..1aff9d2 100644
        }
        int ss = debug_server_consume_savestate();
        if (ss >= 0 && !g_netplay_session)
-@@ -4308,7 +5074,7 @@ error_reading:;
+@@ -4308,7 +5131,7 @@
          for (;;) {
            uint32 inputs = snes_netplay_published_inputs() | snes_netplay_active_mask();
            g_profile_frame = frameCtr + 1;
@@ -3872,7 +3960,7 @@ index d65335e..1aff9d2 100644
            if (game->before_run_frame) game->before_run_frame();
            RtlRunFrame(inputs);
            ProfileEnd(kProfileGuest, profile_start);
-@@ -4376,24 +5142,55 @@ error_reading:;
+@@ -4376,24 +5199,55 @@
        snes_host_clock_reset(&video_clock, video_now, g_simulation_hz, presentation_hz);
        g_reset_clock = false;
      }
@@ -3932,7 +4020,7 @@ index d65335e..1aff9d2 100644
      /* Input-source assignments apply to each keyboard map independently. */
      PollKeyboardControls(snesrecomp_sdl_get_keyboard_state());
  
-@@ -4536,6 +5333,11 @@ error_reading:;
+@@ -4536,6 +5390,11 @@
        GameReset();
        continue;   /* guest was frozen: no frame to run or present */
      }
@@ -3944,7 +4032,7 @@ index d65335e..1aff9d2 100644
      if (g_paused) continue;
      /* The script ticks HERE, after every path that can leave this iteration
       * without running a frame. Ticked above the overlay checks, an
-@@ -4548,7 +5350,7 @@ error_reading:;
+@@ -4548,7 +5407,7 @@
        break;
      }
      inputs |= debug_server_get_controller_inputs();
@@ -3953,7 +4041,7 @@ index d65335e..1aff9d2 100644
      double guest_start = MonotonicSeconds();
      PushExtraSeats();
      if (game->before_run_frame) game->before_run_frame();
-@@ -4560,9 +5362,24 @@ error_reading:;
+@@ -4560,9 +5419,24 @@
       * than a branch. Never during turbo: speculating about frames that are
       * being skipped costs work for a picture nobody is reading. */
      bool runahead_captured = false;
@@ -3979,7 +4067,7 @@ index d65335e..1aff9d2 100644
          RtlRunFrame(word);
        else
          runahead_captured = true;   /* it rasterised the speculated frame */
-@@ -4620,10 +5437,45 @@ error_reading:;
+@@ -4620,10 +5494,47 @@
        bool keep_debt = game->keep_pacing_debt && game->keep_pacing_debt();
        snes_host_clock_simulation_done(&video_clock, MonotonicSeconds(), keep_debt,
                                        RtlLastFramePeriods());
@@ -4015,18 +4103,28 @@ index d65335e..1aff9d2 100644
 +        if (!EmuStart(emu_word, paced_realtime && g_audio_device != 0))
 +          host_report_breadcrumb("second core: worker unavailable, running inline");
 +      }
-+      if (snes_host_clock_presentation_due(&video_clock, MonotonicSeconds())) {
++      if (snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
++          (g_tv_mode && !paced_custom)) {   /* TV: this field's one picture, always */
 +        double presented_at = MonotonicSeconds();
-+        g_present_alpha = snes_host_clock_alpha(&video_clock, presented_at);
++        g_present_alpha = g_tv_mode && !paced_custom ? 1 : snes_host_clock_alpha(&video_clock, presented_at);
 +        PresentInbetween();
 +        ++presentations;
 +        snes_host_clock_presentation_done(&video_clock, presented_at);
++        if (g_tv_mode && !paced_custom) TvVSyncLock(&video_clock, paced_realtime, paced_custom);
 +      }
 +    } else if (!g_snes->disableRender &&
          (!paced_custom || snes_host_clock_presentation_due(&video_clock, MonotonicSeconds()) ||
           (run_frames && frameCtr >= run_frames))) {
        double presented_at = MonotonicSeconds();
-@@ -4639,18 +5491,28 @@ error_reading:;
+@@ -4632,6 +5543,7 @@
+       DrawPpuFrameWithPerf();
+       ++presentations;
+       snes_host_clock_presentation_done(&video_clock, presented_at);
++      TvVSyncLock(&video_clock, paced_realtime, paced_custom);
+     }
+     if (run_frames && frameCtr >= run_frames) {
+       running = false;
+@@ -4639,18 +5551,28 @@
      }
    }
  
@@ -4057,7 +4155,7 @@ index d65335e..1aff9d2 100644
        }
        fclose(f);
      } else {
-@@ -4764,11 +5626,11 @@ error_reading:;
+@@ -4764,11 +5686,11 @@
  static void PollKeyboardControls(const uint8_t *keys) {
    /* Replace the whole keyboard word so changing a seat to Gamepad/None also
     * releases keys held under its previous assignment. Hotkeys remain separate. */
@@ -4072,7 +4170,7 @@ index d65335e..1aff9d2 100644
          ? keybinds_read_player_runner(keys, seat + 1) : 0;
  }
  
-@@ -4823,8 +5685,7 @@ static void HandleCommand(uint32 j, bool pressed) {
+@@ -4823,8 +5745,7 @@
    if (!pressed)
      return;
    if (j <= kKeys_Load_Last) {
@@ -4082,7 +4180,7 @@ index d65335e..1aff9d2 100644
    } else if (j <= kKeys_Save_Last) {
      RtlSaveLoad(kSaveLoad_Save, j - kKeys_Save);
    } else {
-@@ -4892,7 +5753,12 @@ static void HandleCommand(uint32 j, bool pressed) {
+@@ -4892,7 +5813,12 @@
  }
  
  static void HandleInput(int keyCode, int keyMod, bool pressed) {
@@ -4095,7 +4193,7 @@ index d65335e..1aff9d2 100644
    if (j != 0)
      HandleCommand(j, pressed);
  }
-@@ -4918,8 +5784,8 @@ static void RequestScreenshot(void) {
+@@ -4918,8 +5844,8 @@
  
  static uint32 GetActiveControllers(void) {
    uint32 ctrl = g_script_controllers |
@@ -4106,7 +4204,7 @@ index d65335e..1aff9d2 100644
    ctrl |= g_gamepad[0].joystick_id != -1 ? 1 : 0;
    ctrl |= g_gamepad[1].joystick_id != -1 ? 2 : 0;
    return ctrl << 30;
-@@ -5080,6 +5946,11 @@ static void HandleGamepadInput(GamepadInfo *gi, int button, bool pressed) {
+@@ -5080,6 +6006,11 @@
    if (!!(gi->modifiers & (1 << button)) == pressed)
      return;
    gi->modifiers ^= 1 << button;
@@ -4118,7 +4216,7 @@ index d65335e..1aff9d2 100644
    if (pressed)
      gi->last_cmd[button] = FindCmdForGamepadButton(button + gi->index * kGamepadBtn_Count, gi->modifiers);
    if (gi->last_cmd[button] != 0)
-@@ -5104,6 +5975,14 @@ static void HandleVolumeAdjustment(int volume_adjustment) {
+@@ -5104,6 +6035,14 @@
    snes_osd_note_volume(g_config.volume);
  }
  
@@ -4134,10 +4232,9 @@ index d65335e..1aff9d2 100644
  // with a maximum error of 0.1620 degrees
  // normalized_atan(x) ~ (b x + x^2) / (1 + 2 b x + x^2)
 diff --git a/runner/src/desktop/host_main.h b/runner/src/desktop/host_main.h
-index e832422..f1d704c 100644
 --- a/runner/src/desktop/host_main.h
 +++ b/runner/src/desktop/host_main.h
-@@ -52,6 +52,7 @@ struct SpcPlayer;
+@@ -52,6 +52,7 @@
  struct RecompLauncherCModProvider;
  struct SnesHdFrame;
  struct RecompLauncherCGameInfo;
@@ -4145,7 +4242,7 @@ index e832422..f1d704c 100644
  
  /* Per-frame numbers a game's after_run_frame hook may want. Wall-clock
   * figures are diagnostics only; nothing here samples or changes guest state. */
-@@ -150,6 +151,24 @@ typedef struct SnesDesktopHostGame {
+@@ -150,6 +151,24 @@
     * refresh rate, or 0 when the host only asks whether decoupling is wanted
     * (before a window exists). */
    double (*presentation_hz)(double display_refresh);
@@ -4170,7 +4267,7 @@ index e832422..f1d704c 100644
    /* Window size at scale 1 for a frame of this width (default: 4:3 on 224). */
    int (*window_base_width)(int frame_w);
    int (*window_base_height)(void);
-@@ -223,6 +242,29 @@ typedef struct SnesDesktopHostGame {
+@@ -223,11 +242,43 @@
     * raster-state capture. The host owns this writable surface. A separate
     * draw_frame may retain a wider image for presentation. */
    void (*publish_native_field)(uint8_t *field, unsigned number);
@@ -4200,7 +4297,21 @@ index e832422..f1d704c 100644
  } SnesDesktopHostGame;
  
  /* The whole program. Returns the process exit code. */
-@@ -237,6 +279,8 @@ void snesrecomp_desktop_set_widescreen(int enabled);
+ int snesrecomp_desktop_main(const SnesDesktopHostGame *game, int argc, char **argv);
+ 
++/* gabbycat4: 60 Hz TV mode (plasma, CRT). Call from after_config, before the
++ * window opens. On: VSync on whatever config.ini says (session only, not
++ * saved), the display is the clock at 60 pictures a second (the "VSync
++ * lock": the next field starts when the present returns; guarded, see
++ * host_main.c), whole-number scaling and no linear filter (every SNES pixel
++ * the same width). SNESRECOMP_VSYNC_LOCK=0 keeps the wall clock. */
++void snesrecomp_tv_mode_set(int on);
++int snesrecomp_tv_mode(void);
++
+ /* The last simulated frame's width, as decided by prepare_frame (256 by
+  * default). For per-title code that composes against the current frame. */
+ int snesrecomp_desktop_frame_width(void);
+@@ -237,6 +288,8 @@
   * this also updates the live config; it does not write the user's file. */
  int snesrecomp_desktop_new_renderer(void);
  void snesrecomp_desktop_set_new_renderer(int enabled);
@@ -4451,7 +4562,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
    } else {
      fprintf(stderr, "Screenshot: couldn't open '%s' for writing\n", path);
    }
-@@ -393,8 +486,335 @@
+@@ -393,8 +486,339 @@
    return true;
  }
  
@@ -4467,6 +4578,10 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
 +static int g_l_fbo_w, g_l_fbo_h;
 +static unsigned long long g_l_lut_version = ~0ull;
 +static bool g_l_tried, g_l_ok, g_l_env_read, g_l_env_off;
++static bool g_tv;   /* gabbycat4 TV mode: whole-number scaling, no linear filter */
++static bool g_tv_fill;   /* TV mode, but fill the screen (no whole-number scaling) */
++void snesrecomp_opengl_set_tv(int on) { g_tv = on != 0; }
++void snesrecomp_opengl_set_tv_fill(int on) { g_tv_fill = on != 0; }
 +static const SnesGpuLayerFrame *g_l_frame;
 +static int g_l_native_w, g_l_native_h;     /* sticky while a port uses layers */
 +static unsigned long long g_l_pictures, g_l_uploads, g_l_bytes;
@@ -4751,7 +4866,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
 +  snesrecomp_sdl_get_drawable_size(g_window, &dw, &dh);
 +  SnesDisplayViewport vp;
 +  SnesDisplayAspect_ComputeViewport(native_w, native_h, dw, dh,
-+      SnesDisplayAspect_Clamp(g_config.display_aspect), g_config.ignore_aspect_ratio, false, &vp);
++      SnesDisplayAspect_Clamp(g_config.display_aspect), g_config.ignore_aspect_ratio, g_tv && !g_tv_fill, &vp);
 +  if (g_compute_viewport) g_compute_viewport(native_w, native_h, dw, dh, &vp);
 +  int sx = vp.width / native_w, sy = vp.height / native_h, s = sx < sy ? sx : sy;
 +  if (s > kLayerMaxScale) s = kLayerMaxScale;
@@ -4787,7 +4902,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
    size_t size = (size_t)width * (size_t)height;
  
    if (size > g_screen_buffer_size) {
-@@ -410,24 +830,49 @@
+@@ -410,24 +834,49 @@
  }
  
  static void OpenGLRenderer_EndDraw(void) {
@@ -4825,7 +4940,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
 -    g_compute_viewport(g_draw_width, g_draw_height, drawable_width, drawable_height, &viewport);
 +      place_w, place_h, drawable_width, drawable_height,
 +      title_ui ? kSnesDisplayAspect_SquarePixels8x7 : SnesDisplayAspect_Clamp(g_config.display_aspect),
-+      !title_ui && g_config.ignore_aspect_ratio, false, &viewport);
++      !title_ui && g_config.ignore_aspect_ratio, !title_ui && g_tv && !g_tv_fill, &viewport);
 +  if (!title_ui && g_compute_viewport)
 +    g_compute_viewport(place_w, place_h, drawable_width, drawable_height, &viewport);
  
@@ -4843,7 +4958,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
      if (!g_hd_tried) { g_hd_gpu = SnesHdGpuCreate(); g_hd_tried = true; }
      enhanced = SnesHdGpuRender(g_hd_gpu, g_hd_frame, g_config.mode7.scale,
          (unsigned)viewport.width, (unsigned)viewport.height,
-@@ -448,22 +893,25 @@
+@@ -448,22 +897,25 @@
    }
      image = g_texture;
    }
@@ -4857,7 +4972,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
      glViewport(viewport.x, viewport.y, viewport.width, viewport.height);
      glUseProgram(g_program);
 -    int filter = g_config.linear_filtering ? GL_LINEAR : GL_NEAREST;
-+    int filter = !title_ui && g_config.linear_filtering ? GL_LINEAR : GL_NEAREST;
++    int filter = !title_ui && g_config.linear_filtering && !g_tv ? GL_LINEAR : GL_NEAREST;
      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
      glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
 -    glBindVertexArray(g_VAO);
@@ -4872,7 +4987,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
  
    if (g_want_screenshot) {
      g_want_screenshot = false;
-@@ -476,7 +924,21 @@
+@@ -476,7 +928,21 @@
        g_screenshot_flash_start_time = -1.0;
    }
  
@@ -4897,7 +5012,7 @@ diff --git a/runner/src/desktop/opengl.c b/runner/src/desktop/opengl.c
 diff --git a/runner/src/desktop/opengl.h b/runner/src/desktop/opengl.h
 --- a/runner/src/desktop/opengl.h
 +++ b/runner/src/desktop/opengl.h
-@@ -21,10 +21,66 @@
+@@ -21,10 +21,71 @@
  void snesrecomp_opengl_set_vsync(int interval);
  void snesrecomp_opengl_set_viewport(void (*compute)(int, int, int, int,
                                                     SnesDisplayViewport *));
@@ -4962,6 +5077,11 @@ diff --git a/runner/src/desktop/opengl.h b/runner/src/desktop/opengl.h
 + * (between BeginDraw and EndDraw; read during EndDraw only). */
 +void snesrecomp_gpu_layers_submit(const SnesGpuLayerFrame *frame);
 +/* Totals since start: layer pictures, texture uploads, bytes uploaded. */
++/* gabbycat4 TV mode (host_main.c snesrecomp_tv_mode_set): whole-number scaling, nearest. */
++void snesrecomp_opengl_set_tv(int on);
++/* TV mode filling the screen: no whole-number scaling (bigger; pixels of
++ * slightly uneven size). Call with snesrecomp_tv_mode_set. */
++void snesrecomp_opengl_set_tv_fill(int on);
 +void snesrecomp_gpu_layers_stats(unsigned long long *pictures, unsigned long long *uploads,
 +                                 unsigned long long *bytes);
 diff --git a/runner/src/host_args.c b/runner/src/host_args.c
