@@ -1,7 +1,16 @@
-# Lagoon round 15: save the GPU layers work in git. Paste the block whole into fish.
+# Lagoon rounds 15 + 16: GPU layers + Soften busy floors (default Off) + skip fix. Paste each block whole into fish.
 
+# --- 1. Build ---
 cd ~/Projects/LagoonSNESRecomp
-git --no-optional-locks add src/lagoon_scene_renderer.c src/lagoon_scene_renderer.h src/lagoon_smooth.c src/lagoon_smooth.h src/main.c patches/lagoon-framework.patch patches/gabbycat4-smooth.patch tools/smooth-tests/tlayers.c tools/smooth-tests/stub.c tools/smooth-tests/replay.c tools/smooth-tests/make_replay.py tools/smooth-tests/README.txt notes.txt STEPS.txt
-git --no-optional-locks commit -m "GPU layers: even motion at 240 (graphics card places backgrounds, HUD and sprite groups at 1/4 px)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+cmake --build build-port > build_layers.log 2>&1; grep -n -A12 "FAILED\|error:" build_layers.log | head -40
+
+# --- 2. Play at 240, fullscreen, 1-2 minutes (town + caves). Watch for the skip about once a second. ---
+cd ~/Projects/LagoonSNESRecomp/build-port
+env LAGOON_SMOOTH_LOG=$HOME/Projects/LagoonSNESRecomp/smooth_skip.log ./LagoonSNESRecomp 2> $HOME/Projects/LagoonSNESRecomp/run_skip.txt
+
+# --- 3. When you're happy: save both rounds in git ---
+cd ~/Projects/LagoonSNESRecomp
+git --no-optional-locks add src/lagoon_scene_renderer.c src/lagoon_scene_renderer.h src/lagoon_smooth.c src/lagoon_smooth.h src/main.c src/lagoon_settings.c src/lagoon_settings.h tests/lagoon_settings_test.c patches/lagoon-framework.patch patches/gabbycat4-smooth.patch tools/smooth-tests/tlayers.c tools/smooth-tests/stub.c tools/smooth-tests/replay.c tools/smooth-tests/make_replay.py tools/smooth-tests/README.txt notes.txt STEPS.txt
+git --no-optional-locks commit -m "GPU layers: even motion at 240; Soften busy floors (Off by default, Light/Medium in the Comfort tab)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_0149vY7U2RX6KAkWEkgsPzCM"
 git --no-optional-locks log --oneline -1

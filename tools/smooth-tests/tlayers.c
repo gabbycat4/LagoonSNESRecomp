@@ -13,10 +13,11 @@
 #include <time.h>
 static uint32_t ref[2*512*2*H], got[4*512*4*H];
 static int owner_o[128], owner_obj[OBJECTS];
+static LagoonSceneMotion last_m; static unsigned last_w;
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec*1e-9;}
 int main(void){
   srand(15); init_tables();
-  int fails=0,tested=0,later=0,refused_ok=0,groups_max=0; double build_ms=0,again_ms=0; unsigned builds=0;
+  int fails=0,tested=0,later=0,checks=0,refused_ok=0,groups_max=0; double build_ms=0,again_ms=0,check_ms=0; unsigned builds=0;
   for(int trial=0;trial<120;trial++){
     ScenePacket *s=&s_packets[s_complete]; memset(s,0,sizeof *s);
     s->valid=1; s->serial=500+trial; s->generation=1;
@@ -50,6 +51,7 @@ int main(void){
     double t0=now();int built=LagoonSceneRenderer_BuildLayers(&m,width,2,L,LAGOON_LAYERS_MAX,&n);build_ms+=1000*(now()-t0);
     if(s->parallax){if(built){printf("trial %d: parallax room NOT refused\n",trial);fails++;}else refused_ok++;continue;}
     if(!built){printf("trial %d: refused (width %u)\n",trial,width);continue;}
+    last_m=m;last_w=width;
     builds++;if((int)n>groups_max)groups_max=n;
     { LagoonLayer L2[LAGOON_LAYERS_MAX];unsigned n2=0;unsigned long long before=s_l_group_builds;
       double t1=now();LagoonSceneRenderer_BuildLayers(&m,width,2,L2,LAGOON_LAYERS_MAX,&n2);again_ms+=1000*(now()-t1);
@@ -85,10 +87,56 @@ int main(void){
       }
     }
     tested++;
+    if(tested>=5&&tested<=25&&move){
+      /* the self-check build (plain look, own buffers) between two pictures of
+       * the field must not disturb the field's layers: no regrouping, same
+       * versions (no upload), same softened background; and its picture at
+       * scale 1 must equal the CPU 1x drawing at the packet's positions */
+      LagoonSceneRenderer_SetSoften(1);
+      LagoonLayer A[LAGOON_LAYERS_MAX],B[LAGOON_LAYERS_MAX],C[LAGOON_LAYERS_MAX];unsigned na=0,nb=0,nc=0;
+      LagoonSceneRenderer_BuildLayers(&m,width,4,A,LAGOON_LAYERS_MAX,&na);
+      static uint16_t softbg[BGC_W*BGC_H*2];memcpy(softbg,s_l_bg,sizeof softbg);
+      unsigned long long rb=s_l_group_rebuilds;
+      LagoonSceneMotion own;memset(&own,0,sizeof own);LagoonSceneRenderer_Motion(&own);
+      double t1=now();
+      int okc=LagoonSceneRenderer_BuildLayersCheck(&own,width,1,C,LAGOON_LAYERS_MAX,&nc);
+      LagoonSceneRenderer_ComposeLayers(C,nc,width,1,got,width);check_ms+=1000*(now()-t1);checks++;
+      LagoonSceneRenderer_BuildLayers(&m,width,4,B,LAGOON_LAYERS_MAX,&nb);
+      int same=okc&&na==nb&&rb==s_l_group_rebuilds&&!memcmp(softbg,s_l_bg,sizeof softbg);
+      for(unsigned i=0;same&&i<na;i++)same=A[i].version==B[i].version&&A[i].texels==B[i].texels;
+      if(!same){fails++;printf("trial %d: the self-check disturbed the field's layers\n",trial);}
+      static uint32_t one[512*H];LagoonSceneRenderer_RenderMotion(one,width,&own);
+      unsigned bad1=0;for(unsigned y=0;y<H;y++)for(unsigned x=0;x<width;x++)if((one[y*width+x]^got[y*width+x])&0xffffff)bad1++;
+      if(bad1){fails++;printf("trial %d: self-check picture differs from the 1x drawing in %u pixels\n",trial,bad1);}
+      LagoonSceneRenderer_SetSoften(0);
+    }
+    if(tested==10){
+  /* Soften busy floors: on one scene, Light and Medium change only
+   * background texels that differ from a neighbour (flat areas stay), Off is
+   * exact again, and the texture's version changes so it is uploaded. */
+  { LagoonLayer A[LAGOON_LAYERS_MAX];unsigned na=0;int ok=1;
+    if(!LagoonSceneRenderer_BuildLayers(&last_m,last_w,2,A,LAGOON_LAYERS_MAX,&na)){printf("soften: no layers\n");fails++;}
+    static uint16_t plain[BGC_W*BGC_H*2];memcpy(plain,s_l_bg,sizeof plain);unsigned long long v0=A[0].version;
+    for(unsigned level=1;level<=2;level++){
+      LagoonSceneRenderer_SetSoften(level);LagoonSceneRenderer_BuildLayers(&last_m,last_w,2,A,LAGOON_LAYERS_MAX,&na);
+      unsigned changed=0,flat_changed=0,bw=last_w+2*BGC_M+1;
+      for(unsigned r=0;r<BGC_H;r++)for(unsigned j=0;j<bw;j++){size_t i=(size_t)r*BGC_W+j;unsigned c=plain[2*i]&0x7fff;
+        int flat=(!j||(plain[2*(i-1)]&0x7fff)==c)&&(j+1>=bw||(plain[2*(i+1)]&0x7fff)==c)&&(!r||(plain[2*(i-BGC_W)]&0x7fff)==c)&&(r+1>=BGC_H||(plain[2*(i+BGC_W)]&0x7fff)==c);
+        if(s_l_bg[2*i]!=plain[2*i]){changed++;if(flat)flat_changed++;}
+        if(s_l_bg[2*i+1]!=plain[2*i+1])ok=0;}
+      printf("soften level %u: %u background texels changed, %u flat ones changed, version %s\n",level,changed,flat_changed,A[0].version!=v0?"new":"SAME");
+      if(!changed||flat_changed||A[0].version==v0)ok=0;
+    }
+    LagoonSceneRenderer_SetSoften(0);LagoonSceneRenderer_BuildLayers(&last_m,last_w,2,A,LAGOON_LAYERS_MAX,&na);
+    if(memcmp(plain,s_l_bg,sizeof plain))ok=0;
+    if(!ok){fails++;printf("soften: FAIL\n");}
+  }
+    }
   }
   printf("layer pictures compared: %d (parallax refused as expected: %d), most layers in one picture: %d, build %.3f ms (first of a field), %.3f ms (same field again)\n",
          tested,refused_ok,groups_max,builds?build_ms/builds:0,builds?again_ms/builds:0);
   printf("later pictures of the same field compared: %d, group rebuilds %llu\n",later,s_l_group_rebuilds);
+  printf("self-checks: %d, build + compose at scale 1 %.3f ms average (this machine)\n",checks,checks?check_ms/checks:0);
   printf("%s (%d failures)\n",fails?"FAIL":"PASS: GPU layers == CPU half-pixel picture, pixel for pixel (scale 2 and 4)",fails);
   return fails!=0;
 }

@@ -139,6 +139,10 @@ typedef struct LagoonLayer {
 } LagoonLayer;
 int LagoonSceneRenderer_BuildLayers(const LagoonSceneMotion *pos, unsigned width, int scale,
                                     LagoonLayer *layers, unsigned max, unsigned *count);
+/* The same at the packet's plain look for the self-check: own buffers, no
+ * softening, and the field's prepared layers are left as they are. */
+int LagoonSceneRenderer_BuildLayersCheck(const LagoonSceneMotion *pos, unsigned width, int scale,
+                                         LagoonLayer *layers, unsigned max, unsigned *count);
 /* 32768 colours (0x00RRGGBB) for the layers' SNES colours. */
 const uint32_t *LagoonSceneRenderer_ColorTable(void);
 /* What the graphics card makes of these layers, on the CPU (tests and the
@@ -146,6 +150,9 @@ const uint32_t *LagoonSceneRenderer_ColorTable(void);
 void LagoonSceneRenderer_ComposeLayers(const LagoonLayer *layers, unsigned count, unsigned width,
                                        int scale, uint32_t *out, size_t pitch);
 unsigned long long LagoonSceneRenderer_LayerBuilds(void);
+/* gabbycat4 "Soften busy floors" for the background layer: 0 off, 1 light, 2 medium. */
+void LagoonSceneRenderer_SetSoften(unsigned level);
+unsigned LagoonSceneRenderer_Soften(void);
 /* times the sprite groups were formed again (new field, or members moved apart) */
 unsigned long long LagoonSceneRenderer_LayerGroupRebuilds(void);
 #endif

@@ -254,7 +254,7 @@ static void LagoonHost_SettingsRequest(void) {
     if(!snesrecomp_host_frame_is_live())return;
     if(LagoonSettings_TakeQuitRequest()){snesrecomp_request_exit();return;}
     unsigned zoom;if(LagoonSettings_TakeZoomRequest(&zoom))LagoonHost_ApplyZoom(zoom);
-    {unsigned camera,speed,shake;if(LagoonSettings_TakeComfortChange(&camera,&speed,&shake)){LagoonSmooth_SetSmoothCamera((int)camera);LagoonSmooth_SetCpuSpeed(speed);LagoonShake_Set((int)shake);}} /* gabbycat4 Comfort tab */
+    {unsigned camera,speed,shake;if(LagoonSettings_TakeComfortChange(&camera,&speed,&shake)){LagoonSmooth_SetSmoothCamera((int)camera);LagoonSmooth_SetCpuSpeed(speed);LagoonShake_Set((int)shake);LagoonSmooth_SetSoftenFloors(LagoonSettings_SoftenFloors());}} /* gabbycat4 Comfort tab */
     if(LagoonSettings_TakeAchievementsRequest())LagoonHost_OpenAchievements();
     if(LagoonSettings_TakeReturnRequest()){
         LagoonReturnStatus status;

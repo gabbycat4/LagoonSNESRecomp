@@ -51,6 +51,8 @@ int LagoonSmooth_HalfPixels(int source_w, int source_h);
  * the keyed 1x overlay (boss HUD, cameo, toast; key = transparent) before
  * returning from the draw hook. */
 int LagoonSmooth_LayersPending(void);
+/* gabbycat4 Soften busy floors: 0 Off, 1 Light, 2 Medium (live, from the Comfort tab). */
+void LagoonSmooth_SetSoftenFloors(unsigned level);
 void LagoonSmooth_SubmitLayers(const uint32_t *overlay, unsigned w, unsigned h, uint32_t key);
 void LagoonSmooth_BeginPicture(double alpha);
 /* The base picture may carry in-between pictures only when nothing else is

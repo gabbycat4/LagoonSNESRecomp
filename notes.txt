@@ -802,3 +802,39 @@ allocations 28 for the whole session; 15736 layer pictures, 0 refused, checks 68
 rebuilds 4414 (~1.1 per field). GL timing CSV: upload+compose median 0.009 ms, p99 0.46 ms;
 swap median 0.14 ms. Game 59.8 fields/s. STEP 1 DONE (1e pacing not needed for now).
 Open, minor: the engine OSD (volume bar etc.) is not drawn on layer pictures.
+
+Round 16 (Dec 4): SOFTEN BUSY FLOORS (plan step 2), Comfort tab row, live.
+- Off / Light / Medium ([Lagoon] SoftenFloors 0/1/2, default 1 = Light; env LAGOON_SOFTEN_FLOORS).
+  Light = 35% (= Vay's Light, the user's favourite there), Medium = 50% (Vay Strong was 60%).
+- As Vay: every background texel pulled toward the mean of its 4 neighbours (outside the texture:
+  itself); flat areas unchanged; rounded back to a SNES colour. Done when the GPU-layer BG texture
+  is built (once per field, ~84k texels), so every layer picture gets the same filter; the BG
+  texture's version carries the level (a change re-uploads at once). HUD, sprites, overlays:
+  untouched (other layers).
+- Self-check (check_layers) builds with softening OFF (it compares against the plain picture),
+  then restores the level.
+- Not softened (CPU pictures): parallax rooms, mosaic/fade frames, 60 pictures per second (no
+  layers there yet; step 3 brings layers to 60), and the few "hold" pictures at a scene start.
+- Menu: six rows (y = 74 + 37*row) above the key help at y=305; build-port/comfort-preview.png.
+  tests/lagoon_settings_test.c: soften row both ways, live hand-off, saved key, reload: whole
+  suite PASS (-Werror; plus -Wno-misleading-indentation as before).
+- tlayers: + soften check (Light/Medium change only non-flat BG texels, depth untouched, new
+  version; Off exact again): PASS. t8 PASS. All changed files compile with the real flags.
+Round 16 play (Dec 4, 05:35): user: the even scrolling (round 15) fixed it for them; softening
+doesn't help them personally but keep it for others -> DEFAULT NOW OFF (Off/Light/Medium kept;
+[Lagoon] SoftenFloors default 0; settings test updated, whole suite PASS).
+User also felt "a slight screen skip about every 10 seconds". Logs (smooth_soften.log): 61 short
+fields of 4266; 46 of the 60 gaps between them are whole seconds (round 15b: 16 of 26; the old
+CPU path: 6 of 72) -> the ONCE-A-SECOND self-check. check_layers (round 15) rebuilt the layers at
+scale 1 into the field's own buffers: the next picture regrouped + re-uploaded every sprite group,
+with softening on it also re-softened + re-uploaded the background, and ComposeLayers searched
+every layer for every pixel (several ms). All on one picture, stacked on check + check2x.
+Round 16b fix: LagoonSceneRenderer_BuildLayersCheck (own BG/blank/sprite-pool buffers, plain, no
+cache changes); ComposeLayers visits each layer's own rectangle only; the layer check runs 30
+fields after check/check2x (scene starts: at once, before layers are used). tlayers: + 16
+self-check builds between pictures: no regrouping, same versions, softened BG kept, check picture
+== the 1x CPU drawing; ~2.1 ms on Claude's VM for random busy scenes (was several times that).
+Round 16b RESULT (Dec 4, 05:40, 240 fullscreen): user "looked fantastic". smooth_skip.log: 8 short
+fields of 3922 (0.20%), 9 missing pictures in all (old CPU path 1.5%, round 16 1.4%); the
+once-a-second pattern is gone (two of the eight are back-to-back pairs: room changes).
+STEP 1 + STEP 2 DONE. Next: STEP 3 (plasma TV mode).

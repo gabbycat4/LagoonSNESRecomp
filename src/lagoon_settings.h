@@ -39,6 +39,8 @@ int LagoonSettings_SaveZoom(unsigned percent);
  * options once (steady camera 0/1, CPU speed percent) and applies them.
  * Pictures per second and half pixels are saved for the next start. */
 int LagoonSettings_TakeComfortChange(unsigned *steady_camera,unsigned *cpu_speed,unsigned *screen_shake);
+/* gabbycat4: Soften busy floors, 0 Off / 1 Light / 2 Medium (read with each comfort change). */
+unsigned LagoonSettings_SoftenFloors(void);
 
 void LagoonSettings_Command(unsigned command);
 void LagoonSettings_Tick(uint32_t human,uint32_t ticks);

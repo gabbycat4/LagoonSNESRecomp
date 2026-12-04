@@ -135,6 +135,7 @@ static FILE *s_log;
 static unsigned long long s_steps, s_checks_ok, s_checks_failed, s_drawn, s_renders, s_owned, s_free;
 /* gabbycat4 round 15: GPU layers ([Lagoon] GpuLayers, LAGOON_GPU_LAYERS). */
 static int s_gpu_layers = 1;
+static unsigned s_soften_floors = 0;   /* [Lagoon] SoftenFloors 0 (default)/1/2, LAGOON_SOFTEN_FLOORS; Comfort tab, live */
 static int s_layers_ok;                 /* self-check verdict for this scene */
 static LagoonLayer s_layers[LAGOON_LAYERS_MAX];
 static unsigned s_nlayers, s_layer_scale;
@@ -170,6 +171,7 @@ static void read_ini(const char *path) {
     if (!strcmp(name, "ScreenShake")) s_screen_shake = strtol(value, NULL, 10) != 0;
     if (!strcmp(name, "DrawThreads")) s_draw_threads = valid_threads(strtol(value, NULL, 10));
     if (!strcmp(name, "GpuLayers")) s_gpu_layers = strtol(value, NULL, 10) != 0;
+    if (!strcmp(name, "SoftenFloors")) { long v = strtol(value, NULL, 10); s_soften_floors = v < 0 || v > 2 ? 0 : (unsigned)v; }
   }
   fclose(f);
 }
@@ -189,6 +191,7 @@ static void report(void) {
           s_pps, s_second_core, s_half_pixels, s_smooth_camera, s_steps, s_checks_ok, s_checks_failed, s_drawn, s_renders, s_owned, s_free);
   unsigned long long gp = 0, gu = 0, gb = 0;
   if (LAYERS_LINKED) snesrecomp_gpu_layers_stats(&gp, &gu, &gb);
+  fprintf(stderr, "[lagoon-soften] soften_floors=%u (applies to GPU-layer pictures)\n", s_soften_floors);
   fprintf(stderr, "[lagoon-gpu-layers] gpu_layers=%d pictures=%llu refused=%llu checks_ok=%llu checks_failed=%llu "
           "presenter_pictures=%llu uploads=%llu upload_mb=%.1f layer_builds=%llu group_rebuilds=%llu\n",
           s_gpu_layers, s_layer_pictures, s_layer_refused, s_layer_checks_ok, s_layer_checks_failed,
@@ -205,6 +208,7 @@ void LagoonSmooth_AfterConfig(const char *config_path) {
   s_draw_threads = 3;
   s_screen_shake = 1;
   s_gpu_layers = 1;
+  s_soften_floors = 0;
   read_ini(config_path);
   read_ini("config.local.ini");
   const char *env = getenv("LAGOON_PICTURES");
@@ -223,6 +227,9 @@ void LagoonSmooth_AfterConfig(const char *config_path) {
   const char *threads = getenv("LAGOON_DRAW_THREADS");
   if (threads && *threads) s_draw_threads = valid_threads(strtol(threads, NULL, 10));
   LagoonSceneRenderer_SetDrawThreads(s_draw_threads);
+  const char *soft = getenv("LAGOON_SOFTEN_FLOORS");
+  if (soft && *soft) { long v = strtol(soft, NULL, 10); s_soften_floors = v < 0 || v > 2 ? 0 : (unsigned)v; }
+  LagoonSceneRenderer_SetSoften(s_soften_floors);
   const char *layers = getenv("LAGOON_GPU_LAYERS");
   if (layers && *layers) s_gpu_layers = strtol(layers, NULL, 10) != 0;
   const char *half = getenv("LAGOON_HALF_PIXELS");
@@ -233,8 +240,8 @@ void LagoonSmooth_AfterConfig(const char *config_path) {
     if (path && *path) {
       s_log = fopen(path, "w");
       if (s_log) {
-        fprintf(s_log, "# settings pictures_per_second=%u second_core=%d half_pixels=%d smooth_camera=%d cpu_speed=%u draw_threads=%u screen_shake=%d gpu_layers=%d\n",
-                s_pps, s_second_core, s_half_pixels, s_smooth_camera, s_cpu_speed, s_draw_threads, s_screen_shake, s_gpu_layers);
+        fprintf(s_log, "# settings pictures_per_second=%u second_core=%d half_pixels=%d smooth_camera=%d cpu_speed=%u draw_threads=%u screen_shake=%d gpu_layers=%d soften_floors=%u\n",
+                s_pps, s_second_core, s_half_pixels, s_smooth_camera, s_cpu_speed, s_draw_threads, s_screen_shake, s_gpu_layers, s_soften_floors);
         fprintf(s_log, "# frame alpha t drawn reason (one line per presented picture)\n");
       }
     }
@@ -262,6 +269,12 @@ void LagoonSmooth_Reset(void) {
 unsigned LagoonSmooth_PicturesPerSecond(void) { return s_pps; }
 int LagoonSmooth_SecondCore(void) { return s_pps > 60 && s_second_core; }
 int LagoonSmooth_LayersPending(void) { return s_layers_pending; }
+
+void LagoonSmooth_SetSoftenFloors(unsigned level) {
+  s_soften_floors = level > 2 ? 0 : level;
+  LagoonSceneRenderer_SetSoften(s_soften_floors);
+  fprintf(stderr, "[lagoon-soften] soften busy floors %s\n", s_soften_floors == 2 ? "MEDIUM" : s_soften_floors ? "LIGHT" : "OFF");
+}
 
 void LagoonSmooth_SubmitLayers(const uint32_t *overlay, unsigned w, unsigned h, uint32_t key) {
   if (!s_layers_pending) return;
@@ -807,8 +820,11 @@ static int check2x(const uint8_t *dst, size_t pitch, unsigned width) {
  * must equal the verified picture in dst. */
 static int check_layers(const uint8_t *dst, size_t pitch, unsigned width) {
   unsigned n = 0;
-  if (width > 512 || !LagoonSceneRenderer_BuildLayers(&s_pkt, width, 1, s_layers, LAGOON_LAYERS_MAX, &n)) return 0;
-  LagoonSceneRenderer_ComposeLayers(s_layers, n, width, 1, s_buf, width);
+  /* the plain drawing (softening is meant to differ), in the check's own
+   * buffers: the field's prepared layers stay as they are */
+  static LagoonLayer chk[LAGOON_LAYERS_MAX];
+  if (width > 512 || !LagoonSceneRenderer_BuildLayersCheck(&s_pkt, width, 1, chk, LAGOON_LAYERS_MAX, &n)) return 0;
+  LagoonSceneRenderer_ComposeLayers(chk, n, width, 1, s_buf, width);
   for (unsigned y = 0; y < kHeight; ++y) {
     const uint32_t *a = (const uint32_t *)(dst + (size_t)y * pitch), *b = s_buf + (size_t)y * width;
     for (unsigned x = 0; x < width; ++x)
@@ -891,19 +907,29 @@ static void new_packet(const uint8_t *dst, size_t pitch, unsigned width) {
    * the same data as the verified picture; checking it every field cost a
    * whole extra redraw on the busiest picture. Check once a second (and at
    * every new scene), keep the last verdict in between. */
-  static unsigned packets_since_check;
+  static unsigned packets_since_check, layer_check_in;
   if (!s_have_from || s_checked <= 0 || ++packets_since_check >= 60) {
+    int scene_start = !s_have_from || s_checked <= 0;
     packets_since_check = 0;
     s_checked = check(dst, pitch, width);
     if (s_checked > 0) ++s_checks_ok; else ++s_checks_failed;
     if (s_checked > 0 && LagoonSmooth_HalfPixels((int)width, kHeight)) {
       s_half_ok = check2x(dst, pitch, width);
       if (!s_half_ok) ++s_checks_failed;
+      /* The GPU-layer check: at once at a scene start (layers are not used
+       * before it passed), otherwise half a second later, so the costs of the
+       * checks never land on the same picture (Dec 4: skips once a second). */
       if (s_gpu_layers && LAYERS_LINKED) {
-        s_layers_ok = s_half_ok && check_layers(dst, pitch, width);
-        if (s_layers_ok) ++s_layer_checks_ok; else ++s_layer_checks_failed;
+        if (scene_start || !s_half_ok) {
+          s_layers_ok = s_half_ok && check_layers(dst, pitch, width);
+          if (s_layers_ok) ++s_layer_checks_ok; else ++s_layer_checks_failed;
+          layer_check_in = 0;
+        } else layer_check_in = 30;
       }
-    } else s_layers_ok = 0;
+    } else { s_layers_ok = 0; layer_check_in = 0; }
+  } else if (layer_check_in && --layer_check_in == 0 && s_checked > 0 && s_half_ok && s_gpu_layers && LAYERS_LINKED) {
+    s_layers_ok = check_layers(dst, pitch, width);
+    if (s_layers_ok) ++s_layer_checks_ok; else ++s_layer_checks_failed;
   }
   /* Measurement for the wide view's own objects (NPCs, enemies, doors drawn by
    * the port): their positions per field, compared offline with motion.log. */
